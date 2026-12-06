@@ -737,6 +737,14 @@ class EngineThread(private val background: Int, context: Context? = null, privat
         }
     }
 
+    suspend fun layerBounds(ids: LongArray, timeMs: Int): List<FloatArray?> = captureLock.withLock {
+        withContext(dispatcher) {
+            applyPending()
+            prepareTextTime(timeMs)
+            ids.map { engine().layerBounds(it, timeMs.toDouble()) }
+        }
+    }
+
     suspend fun modelJoints(layerId: Long, timeMs: Int): FloatArray? = captureLock.withLock {
         withContext(dispatcher) {
             applyPending()

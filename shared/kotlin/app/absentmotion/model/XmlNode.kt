@@ -19,6 +19,9 @@ data class XmlNode(
     @Volatile private var layerCache: List<Layer>? = null
     @Volatile private var idCache: Map<Long, XmlNode>? = null
     @Volatile internal var trackCache: Any? = null
+    @Volatile internal var keyCache: List<Keyframe>? = null
+    @Volatile internal var effectCache: List<XmlNode>? = null
+    @Volatile internal var mediaCache: List<MediaDeclaration>? = null
 
     internal fun layerList(): List<Layer> =
         layerCache ?: children.filter { it.name in Scene.LAYER_TAGS }.map { Layer(it) }.also { layerCache = it }
