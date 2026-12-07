@@ -26,10 +26,16 @@ The After Effects category opens with sub-tabs. Every effect below gets 26-langu
 | S_DuoTone | Color Correction |
 | S_Glow | Blur & Glow |
 | S_Emboss | Stylize |
+| S_Blur | Blur & Focus |
+| S_BlurDirectional | Blur & Focus |
+
+The After Effects series also covers the **adjustment layer** and a separate **effects layer for shake-type effects** (oscillate, swing) that can be saved as a preset.
 
 ### Blur & Focus
 
 S_Blur, S_BlurDirectional, CC Radial Fast Blur, S_BlurMoCurves, S_RackDefocus, CC Vector Blur, S_TiltShift, CC Cross Blur.
+
+S_Blur and S_BlurDirectional are implemented; the rest are next.
 
 ### Distort & Warp
 
@@ -37,7 +43,7 @@ Turbulent Displace, CC Lens, S_WarpPolar, Wave Warp, S_WarpVortex, Optics Compen
 
 ### Glow & Lighting
 
-S_Glint, CC Light Sweep, S_Rays, S_LensFlare, CC Light Burst 2.5, S_EdgeRays.
+S_Glint, CC Light Sweep, S_Rays, S_LensFlare, CC Light Burst 2.5, S_EdgeRays, and an S_Aura (Saber-style) effect.
 
 ### Color & Tone
 
@@ -57,7 +63,14 @@ Fractal Noise, 4-Color Gradient, Grid, S_Zap, Checkerboard, S_Vignette, Add Grai
 
 ### Audio
 
-The audio effects menu gets After Effects-style sub-tabs (EQ, Dynamics, Space, Pitch) and a live equalizer curve; audio settings keyframe like every other parameter. 8D audio is a separate follow-up.
+The audio effects menu gets After Effects-style sub-tabs (EQ, Dynamics, Space, Pitch), a live equalizer curve, and audio settings keyframe like every other parameter. The native DSP is a Biquad equalizer (low shelf, three peaks, high shelf), high/low pass, reverb, echo, compressor, gate, pitch, vibrato and ring modulator.
+
+- **Bass & Treble** — done: 150 Hz low shelf and 4000 Hz high shelf on top of the same Biquad equalizer.
+- **8D audio** — automatic orbiting pan with keyframable speed and depth.
+- **Audio Spectrum** and **Audio Waveform** visualisers with Hann-windowed FFT and sample-accurate waveform drawing.
+- **Stereo Mixer** with left/right level, pan and phase invert.
+- **Tone** generator (sine, square, triangle, sawtooth, white noise).
+- **Convert Audio to Keyframes** for the left, right and combined channels.
 
 ## 5.5.6 — AI
 
