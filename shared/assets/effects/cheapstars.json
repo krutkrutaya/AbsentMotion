@@ -2,7 +2,7 @@
  "id": "cheapstars",
  "name": "Cheap Stars",
  "category": "drawing",
- "since": "5.5.3",
+ "since": "5.5.4",
  "description": "Adds a cheap layer of twinkling stars. Density, Size and Brightness control the field.",
  "params": [
   {
