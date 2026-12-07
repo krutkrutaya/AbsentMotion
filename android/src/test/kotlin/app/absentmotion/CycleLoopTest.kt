@@ -4,11 +4,14 @@ import app.absentmotion.editor.CycleMode
 import app.absentmotion.editor.CycleSettings
 import app.absentmotion.editor.keyframedRefs
 import app.absentmotion.editor.withCycleLoop
+import app.absentmotion.editor.withRuntimeLoop
+import app.absentmotion.editor.withoutRuntimeLoop
 import app.absentmotion.model.Layer
 import app.absentmotion.model.PropRef
 import app.absentmotion.model.XmlNode
 import app.absentmotion.model.keyframes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,5 +95,12 @@ class CycleLoopTest {
         val keys = effect.element(ref)!!.keyframes
         val looped = effect.withCycleLoop(ref, CycleSettings(mode = CycleMode.Repeat, repeats = 2))!!
         assertTrue(looped.element(ref)!!.keyframes.size > keys.size)
+    }
+
+    @Test fun runtimeLoopIsStoredOnTheProperty() {
+        val live = layer().withRuntimeLoop(PropRef.Scale, CycleMode.PingPong, 250)!!
+        assertEquals("pingpong", live.element(PropRef.Scale)!!["loop"])
+        assertTrue((live.element(PropRef.Scale)!!["loopPause"]?.toFloatOrNull() ?: 0f) > 0f)
+        assertNull(live.withoutRuntimeLoop(PropRef.Scale)!!.element(PropRef.Scale)!!["loop"])
     }
 }
