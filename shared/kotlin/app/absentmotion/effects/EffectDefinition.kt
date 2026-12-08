@@ -238,7 +238,7 @@ data class EffectDefinition(
             require(category != "ae" || (group != null && group in EffectCatalog.AeGroups)) { "$key: unknown group $group" }
             val declaredVendor = json.optString("vendor").takeIf { it.isNotBlank() }
             val vendor = when {
-                category == "ae" && name.startsWith("S_") -> SapphireVendor
+                category == "ae" && (key.startsWith("sapphire_") || name.startsWith("S_")) -> SapphireVendor
                 category == "ae" && name.startsWith("CC") -> CycoreVendor
                 declaredVendor != null -> declaredVendor
                 else -> DefaultVendor

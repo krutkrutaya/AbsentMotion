@@ -1,0 +1,65 @@
+{
+ "id": "sapphire_dissolveedgerays",
+ "name": "Sapphire DissolveEdgeRays",
+ "category": "ae",
+ "group": "aeglow",
+ "vendor": "sapphire",
+ "since": "5.5.5",
+ "description": "DissolveEdgeRays: A Sapphire-style light pass with threshold, radius, colour and several ring, noise and rainbow styles.",
+ "params": [
+  {
+   "id": "color",
+   "label": "Color",
+   "type": "color",
+   "default": "#ffffffff"
+  },
+  {
+   "id": "threshold",
+   "label": "Threshold",
+   "type": "float",
+   "default": 0.4,
+   "min": 0,
+   "max": 1,
+   "step": 0.01
+  },
+  {
+   "id": "radius",
+   "label": "Radius",
+   "type": "float",
+   "default": 39,
+   "min": 0,
+   "max": 120,
+   "step": 0.1,
+   "unit": "px"
+  },
+  {
+   "id": "intensity",
+   "label": "Intensity",
+   "type": "float",
+   "default": 2.0,
+   "min": 0,
+   "max": 4,
+   "step": 0.01
+  },
+  {
+   "id": "style",
+   "label": "Style",
+   "type": "float",
+   "default": 2,
+   "min": 0,
+   "max": 4,
+   "step": 1
+  },
+  {
+   "id": "amount",
+   "label": "Amount",
+   "type": "float",
+   "default": 1,
+   "min": 0,
+   "max": 1,
+   "step": 0.01,
+   "percent": true
+  }
+ ],
+ "sksl": "\nuniform shader image;\nuniform float2 size;\nuniform float4 screen;\nuniform float time;\nuniform float amount;\nuniform float threshold;\nuniform float radius;\nuniform float intensity;\nuniform float style;\nlayout(color) uniform half4 color;\nfloat luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }\nhalf4 main(float2 coord) {\n    half4 src = image.eval(coord);\n    float2 lo = screen.xy + 0.5;\n    float2 hi = screen.xy + screen.zw - 0.5;\n    float a = max(float(src.a), 0.0001);\n    float hot = smoothstep(threshold, threshold + 0.2, luma(float3(src.rgb) / a));\n    float glow = 0.0;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(2.188647), sin(2.188647)) * radius * 0.128519, lo, hi)).rgb))) * 0.616919;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(4.588610), sin(4.588610)) * radius * 0.222601, lo, hi)).rgb))) * 0.743560;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(6.988573), sin(6.988573)) * radius * 0.287377, lo, hi)).rgb))) * 0.643787;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(9.388536), sin(9.388536)) * radius * 0.340029, lo, hi)).rgb))) * 0.632032;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(11.788499), sin(11.788499)) * radius * 0.385556, lo, hi)).rgb))) * 0.897367;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(14.188463), sin(14.188463)) * radius * 0.426249, lo, hi)).rgb))) * 0.977543;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(16.588426), sin(16.588426)) * radius * 0.463381, lo, hi)).rgb))) * 0.784760;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(18.988389), sin(18.988389)) * radius * 0.497751, lo, hi)).rgb))) * 0.940353;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(21.388352), sin(21.388352)) * radius * 0.529897, lo, hi)).rgb))) * 0.668644;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(23.788315), sin(23.788315)) * radius * 0.560200, lo, hi)).rgb))) * 0.837570;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(26.188279), sin(26.188279)) * radius * 0.588947, lo, hi)).rgb))) * 0.911515;\n    glow += smoothstep(threshold, threshold + 0.2, luma(float3(image.eval(clamp(coord + float2(cos(28.588242), sin(28.588242)) * radius * 0.616354, lo, hi)).rgb))) * 0.800887;\n    glow = max(glow / 7.200000, hot * 0.5);\n    float3 tint = float3(color.rgb) * 1.221696;\n    if (style > 3.5) tint = 0.5 + 0.5 * cos(6.2831853 * (float3(0.0, 0.33, 0.67) + glow * 14.430643 + time * 0.1));\n    else if (style > 2.5) tint *= 0.6 + 0.4 * sin(glow * 14.430643 + 2.188647);\n    else if (style > 1.5) tint *= 0.5 + 0.5 * sin(length(coord - screen.xy - screen.zw * 0.5) * 0.05 + 2.188647);\n    else if (style > 0.5) tint *= 0.7 + 0.3 * sin(atan(coord.y - screen.y - screen.w * 0.5, coord.x - screen.x - screen.z * 0.5) * 14.430643 + 2.188647);\n    float k = glow * intensity * clamp(amount, 0.0, 1.0);\n    float3 rgb = float3(src.rgb) + tint * k;\n    return half4(half3(clamp(rgb, 0.0, 1.0)), min(1.0, float(src.a) + k * 0.6));\n}\n"
+}
