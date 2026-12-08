@@ -188,7 +188,7 @@ function AppFolder {
     Remove-Item Env:ANDROID_SDK_ROOT, Env:AM_ANDROID_API, Env:FFMPEG_DIR, Env:AM_FFMPEG, Env:AM_FFPROBE -ErrorAction SilentlyContinue
     Say 'Gradle createDistributable'
     Push-Location (Join-Path $root 'pc')
-    try { Run (Join-Path $root 'pc/gradlew.bat') --no-daemon createDistributable } finally { Pop-Location }
+    try { Run (Join-Path $root 'pc/gradlew.bat') --no-daemon --no-configuration-cache createDistributable } finally { Pop-Location }
     Say "App folder: $App"
 }
 
