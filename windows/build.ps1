@@ -23,5 +23,7 @@ function Place($from, $name) {
     $old = Get-Item $to -ErrorAction SilentlyContinue
     if (-not $old -or $old.Length -ne $from.Length -or $old.LastWriteTimeUtc -ne $from.LastWriteTimeUtc) { Copy-Item $from.FullName $to -Force }
 }
-Place (Get-Item (Join-Path $env:SKIA_DIR 'out/win-x64/icudtl.dat')) 'icudtl.dat'
+$icu = Join-Path $env:SKIA_DIR 'out/win-ft-x64/icudtl.dat'
+if (-not (Test-Path $icu)) { $icu = Join-Path $env:SKIA_DIR 'out/win-x64/icudtl.dat' }
+Place (Get-Item $icu) 'icudtl.dat'
 exit 0

@@ -23,19 +23,33 @@ jobs:
         with:
           submodules: recursive
       - name: Cache Skia
+        id: skia-cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/amw/skia
           key: windows-skia-llvm23-${{ hashFiles('tools/build_skia.sh', 'tools/build_gn.sh', 'tools/skia_sync.py', 'tools/skia-patches/*.patch', 'windows/skia-args.gn') }}
       - name: Cache the FFamp libraries
+        id: ffamp-cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/amw/ffamp-libraries
           key: windows-ffamp-llvm23-${{ hashFiles('third_party/FFamp/third_party/build_windows.sh') }}
       - name: Build Skia
         run: ./windows/ci_build.ps1 -Step skia -Work "$env:RUNNER_TEMP\amw"
+      - name: Save the Skia cache
+        if: steps.skia-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/amw/skia
+          key: windows-skia-llvm23-${{ hashFiles('tools/build_skia.sh', 'tools/build_gn.sh', 'tools/skia_sync.py', 'tools/skia-patches/*.patch', 'windows/skia-args.gn') }}
       - name: Build the FFamp libraries
         run: ./windows/ci_build.ps1 -Step libraries -Work "$env:RUNNER_TEMP\amw"
+      - name: Save the FFamp cache
+        if: steps.ffamp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/amw/ffamp-libraries
+          key: windows-ffamp-llvm23-${{ hashFiles('third_party/FFamp/third_party/build_windows.sh') }}
       - name: Build the app folder
         run: ./windows/ci_build.ps1 -Step app -Work "$env:RUNNER_TEMP\amw"
       - name: Pack the app folder
