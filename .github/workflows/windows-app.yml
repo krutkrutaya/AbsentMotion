@@ -1,0 +1,37 @@
+name: windows-app
+
+on:
+  push:
+    branches:
+      - win-build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: powershell
+    env:
+      APP: pc/build/compose/binaries/main/app/AbsentMotion
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build Skia
+        run: ./windows/ci_build.ps1 -Step skia -Work "$env:RUNNER_TEMP\amw"
+      - name: Build the FFamp libraries
+        run: ./windows/ci_build.ps1 -Step libraries -Work "$env:RUNNER_TEMP\amw"
+      - name: Build the app folder
+        run: ./windows/ci_build.ps1 -Step app -Work "$env:RUNNER_TEMP\amw"
+      - name: Pack the app folder
+        run: Compress-Archive -Path "$env:APP\*" -DestinationPath "$env:RUNNER_TEMP\AbsentMotion-windows-x64.zip" -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AbsentMotion-windows-x64
+          path: ${{ runner.temp }}/AbsentMotion-windows-x64.zip
+          if-no-files-found: error
