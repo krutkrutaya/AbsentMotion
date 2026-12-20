@@ -6,6 +6,21 @@ All notable changes to AbsentMotion are listed here, newest first. The format fo
 Versions before 2.0.0 were never published or numbered. The entry for 1.0.0 stands for the feature set as it stood on
 2026-10-12.
 
+## [6.0.0]
+
+Draft candidate pending maintainer confirmation of the version number and merges of upstream PRs (`#153`, `#174`–`#178`, `#184`–`#187`, `#189`–`#192`).
+
+### Added
+- Director auto-editor: EDL spec, BPM/shot/score analysis, EDL-to-scene assembler, Compose wizard (`en`/`ru`), and `director.*` MCP pack.
+- Background cutout: luminance-guided edge refinement (`cutout.cpp`), `CutoutQuality.Best` default, 4K overlapping tile planner (`CutoutTiles`), motion-aware video matte smoother (`VideoBackground`), and `ReplaceBackground`.
+- Audio effects tabs, new DSP effects, and `wet=0` reverb fast-path bypass across 25 locales.
+- Performance: `PackedKeyframes` (`FloatArray`), `SvgPathCache` (128-entry LRU), `TimelineIndex` active-layer culling, and byte-bounded `LayerRasterCache`.
+- Developer tooling: MCP server (570 tools, stdio + Streamable HTTP), standalone `absentmotion-mcp.exe` launcher, QA/crash/perf/stress tools, and `discord.*` clips pack.
+
+### Fixed
+- Listed `android/media/MediaMetadataRetriever.kt` stand-in in `tools/parity.json`.
+- Replaced non-observable `Locale.getDefault()` in `EffectSettings.kt` with `LocalConfiguration.current.locales[0]`.
+
 ## [5.7.0]
 
 I want to make 6.0 a big update. Because of this, there will be 1 single patch for 5.7, with there being a week delay before it reaches the 6.0 update. There will be no 5.8. I hope everyone enjoys this version and reports back any bugs in the <ins>[Discord](https://discord.gg/absentmotion)</ins>, or on the <ins>[Form](https://forms.gle/6bY8KBPMKc2iUypV6)</ins>.
