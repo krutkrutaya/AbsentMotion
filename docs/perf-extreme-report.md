@@ -37,3 +37,28 @@ Measured via `tools/mcp/amcp/stress_ops.py` (`stress.gen`, `stress.bench`, `stre
 ```
 python -c "import sys; sys.path.insert(0, 'tools/mcp'); from amcp import REGISTRY; print(REGISTRY.call('stress.report', {'ci': True, 'frames': 10}, '.')['result']['markdown'])"
 ```
+
+## 5. P1 результаты (`sim, not app` + CI status)
+
+Fresh full `stress.report` (`ci=False, frames=30`) on 2026-12-20:
+
+| Preset | Layers | Baseline p50 ms | Sim Culled p50 ms | Speedup | Peak KB | Upstream PR | CI Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `layers-8192` | 8192 | 50.9464 | **10.7078** | **4.76×** | 16,005.6 | [#186](https://github.com/Comett1225/AbsentMotion/pull/186) (`feat-timeline-index`) | pending (awaiting #178 merge + rebase) |
+| `svg-1000` | 1000 | 7.0415 | **1.1689** | **6.02×** | 1,437.1 | [#185](https://github.com/Comett1225/AbsentMotion/pull/185) (`feat-svg-lru`) | pending (awaiting #178 merge + rebase) |
+| `kf-heavy` | 500×200 | 4.1841 | **1.2162** | **3.44×** | 57,268.4 | [#184](https://github.com/Comett1225/AbsentMotion/pull/184) (`feat-kf-pack`) | pending (awaiting #178 merge + rebase) |
+| `big-media` | 64×4K | 0.3948 | **0.0059** | **66.92×** | 154.1 | [#187](https://github.com/Comett1225/AbsentMotion/pull/187) (`feat-layer-cache-ui`) | pending (awaiting #178 merge + rebase) |
+| `deep-nest` | 32 | 0.2023 | **0.0059** | **34.29×** | 29.5 | [#186](https://github.com/Comett1225/AbsentMotion/pull/186) | pending (awaiting #178 merge + rebase) |
+| `degenerate` | 3 | 0.0198 | **0.0060** | **3.30×** | 6,725.5 | [#12](https://github.com/krutkrutaya/AbsentMotion/pull/12) (`stress.fuzz`) | **0 unhandled exceptions** |
+
+### Rebase Plan (after #178 merges into `origin/main`)
+
+```powershell
+git -C C:\Users\varenya\AbsentMotion-cutout fetch origin main
+foreach ($b in @('feat-kf-pack', 'feat-svg-lru', 'feat-timeline-index', 'feat-layer-cache-ui')) {
+  git -C C:\Users\varenya\AbsentMotion-cutout checkout $b
+  git -C C:\Users\varenya\AbsentMotion-cutout rebase origin/main
+  git -C C:\Users\varenya\AbsentMotion-cutout push fork $b
+}
+```
+Then re-check `gh pr checks <n> --repo Comett1225/AbsentMotion` for `#184`–`#187`.

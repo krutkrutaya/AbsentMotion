@@ -62,3 +62,26 @@ All URLs and SHA-256 pins are populated from `shared/kotlin/app/absentmotion/ai/
 2. GPL-3.0 `rvm` removed from `ai_runtime_ops.py` (all remaining models are MIT / Apache-2.0 / BSD-3-Clause).
 3. Run `workflow_dispatch` on `build.yml` (`mcp-exe` job) and attach the built `absentmotion-mcp.exe` to a fork release `mcp-exe-v1` (or run `python -m pip uninstall pathlib && python tools/mcp/build_exe.py` locally).
 4. Optional cleanup: remove the abandoned half-created locked worktree `C:\Users\varenya\AbsentMotion-video` (`git worktree unlock` + `git worktree remove --force`).
+
+## 5. Perf Extreme (P0–P2)
+
+Note on PR #153: `MCP launcher exe` shows `skipped` on pull requests because the job is intentionally gated on `workflow_dispatch` (and fork Actions are disabled by owner setting). The standalone binary is already published manually via fork release [`mcp-exe-v1`](https://github.com/krutkrutaya/AbsentMotion/releases/tag/mcp-exe-v1) (`16.36 MB`).
+
+| Preset | Baseline p50 ms | Sim Culled p50 ms | Speedup (`sim, not app`) | CI Status |
+| --- | --- | --- | --- | --- |
+| `layers-8192` | 50.9464 | **10.7078** | **4.76×** | [#186](https://github.com/Comett1225/AbsentMotion/pull/186) pending |
+| `svg-1000` | 7.0415 | **1.1689** | **6.02×** | [#185](https://github.com/Comett1225/AbsentMotion/pull/185) pending |
+| `kf-heavy` | 4.1841 | **1.2162** | **3.44×** | [#184](https://github.com/Comett1225/AbsentMotion/pull/184) pending |
+| `big-media` | 0.3948 | **0.0059** | **66.92×** | [#187](https://github.com/Comett1225/AbsentMotion/pull/187) pending |
+| `deep-nest` | 0.2023 | **0.0059** | **34.29×** | [#186](https://github.com/Comett1225/AbsentMotion/pull/186) pending |
+| `degenerate` | 0.0198 | **0.0060** | **3.30×** | `stress.fuzz`: 0 unhandled exceptions |
+
+### Definition of Done (`helium-perf-extreme.md`)
+
+- [x] `stress.*` MCP pack merged (fork PR #12, 551 tools / 31 groups) and baseline report recorded.
+- [x] P1 PRs implemented & merged in fork (`#13`–`#16`) and opened upstream (`#184`–`#187`).
+- [x] Sim p50 speedup >= 2× on `layers-8192` (`4.76×`) and `svg-1000` (`6.02×`); real app timing awaits upstream CI after #178.
+- [x] Fuzz: 0 unhandled exceptions (`degenerate` preset).
+- [x] Upstream PRs `#174`–`#178`: **4/4 PASS** (20/20 green checks).
+- [ ] Rebase `#184`–`#187` on `origin/main` after `#178` merges (plan ready in `docs/perf-extreme-report.md`).
+- [ ] Final 2 APK jobs on `#153` (`verify` and `foss-apk` already PASS).
