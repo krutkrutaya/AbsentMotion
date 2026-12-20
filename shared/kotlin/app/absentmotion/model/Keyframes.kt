@@ -75,7 +75,7 @@ data class Easing(val type: String, val p: List<Float> = emptyList(), val prefix
             val count = when (type) {
                 "linear" -> 0
                 "cubicBezier", "elastic" -> 4
-                "cyclic" -> 5
+                "cyclic" -> (parts.size - prefixes.size - 1).let { n -> if (n >= 7) 7 else if (n >= 6) 6 else 5 }
                 "random" -> if (parts.size - prefixes.size - 1 < 6) 3 else 6
                 "bounce", "step", "elasticStep" -> 2
                 else -> return Linear
@@ -119,21 +119,47 @@ fun XmlNode.withKeyframes(keys: List<Keyframe>): XmlNode = copy(
     },
 )
 
-fun XmlNode.valueAt(t: Float): String? {
+fun XmlNode.valueAt(time: Float): String? {
     val keys = keyframes
     if (keys.isEmpty()) return this["value"]
-    if (t <= keys.first().t) return keys.first().v
+    if (!time.isFinite()) return if (time > 0f) keys.last().v else keys.first().v
+    val t = loopTime(time, keys.first().t, keys.last().t)
+    if (!t.isFinite() || t <= keys.first().t) return keys.first().v
     if (t >= keys.last().t) return keys.last().v
     val next = keys.indexOfFirst { it.t > t }
+    if (next <= 0) return keys.last().v
     val a = keys[next - 1]
     val b = keys[next]
     val u = (t - a.t) / (b.t - a.t)
     val easing = b.e
+    if (easing == HoldEasing) return a.v
     val factor = if (easing.isNullOrEmpty()) u else {
         val parsed = Easing.parse(easing)
         if (parsed.type == "cubicBezier") parsed.at(u) else NativeEngine.ease(easing, u)
     }
     return blend(a.v, b.v, factor)
+}
+
+fun XmlNode.keySegment(time: Float): Int {
+    val keys = keyframes
+    if (keys.isEmpty() || !time.isFinite()) return 0
+    val t = loopTime(time, keys.first().t, keys.last().t)
+    return keys.count { it.t <= t }
+}
+
+private fun XmlNode.loopTime(t: Float, start: Float, end: Float): Float {
+    val mode = when (this["loop"]) { "repeat" -> 1; "pingpong" -> 2; else -> return t }
+    val span = end - start
+    if (span <= 1e-6f || t < start) return t
+    val pause = (this["loopPause"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f).coerceIn(0f, 0.95f)
+    val cycle = if (mode == 2) 2 * span + pause else span + pause
+    val phase = (t - start) % cycle
+    return when {
+        phase < span -> start + phase
+        mode == 1 || phase < span + pause -> end
+        phase < 2 * span + pause -> start + (2 * span + pause - phase)
+        else -> start
+    }
 }
 
 private fun bezierAt(a: Double, b: Double, s: Double): Double {
@@ -194,8 +220,20 @@ fun XmlNode.withValueAt(t: Float, value: String, snap: ClosedFloatingPointRange<
     }
     if (!isKeyframed) return with("value", value)
     val keys = keyframes
+    if (keys.any { it.gen == "sprite" }) {
+        val was = valueAt(t)?.split(",")?.map { it.trim().toFloatOrNull() }
+        val now = value.split(",").map { it.trim().toFloatOrNull() }
+        if (was != null && was.size == now.size && was.none { it == null } && now.none { it == null }) {
+            val shift = now.indices.map { now[it]!! - was[it]!! }
+            return withKeyframes(keys.map { key ->
+                val v = key.v.split(",").map { it.trim().toFloatOrNull() }
+                if (key.gen != "sprite" || v.size != shift.size || v.any { it == null }) key
+                else key.copy(v = formatFloats(FloatArray(v.size) { v[it]!! + shift[it] }))
+            })
+        }
+    }
     val here = keys.indexOfFirst { it.t in snap }
-    return withKeyframes(if (here >= 0) keys.toMutableList().also { it[here] = it[here].copy(v = value) } else keys + Keyframe(t, value))
+    return withKeyframes(if (here >= 0) keys.toMutableList().also { it[here] = it[here].copy(t = minOf(it[here].t, t), v = value) } else keys + Keyframe(t, value))
 }
 
 fun XmlNode.keyframeAt(snap: ClosedFloatingPointRange<Float>): Int = keyframes.indexOfFirst { it.t in snap }
@@ -211,13 +249,14 @@ fun XmlNode.withKeyframeToggled(t: Float, snap: ClosedFloatingPointRange<Float>)
     }
 }
 
-fun XmlNode.stretchAt(snap: ClosedFloatingPointRange<Float>): Int {
-    val keys = keyframes
-    val on = keys.indexOfFirst { it.t in snap }
-    if (on >= 0) return if (on > 0) on else if (keys.size > 1) 1 else -1
-    val next = keys.indexOfFirst { it.t > snap.endInclusive }
-    return if (next > 0 && keys[next - 1].t < snap.start) next else -1
+fun List<Keyframe>.stretchAt(snap: ClosedFloatingPointRange<Float>): Int {
+    val on = indexOfFirst { it.t in snap }
+    if (on >= 0) return if (on > 0) on else if (size > 1) 1 else -1
+    val next = indexOfFirst { it.t > snap.endInclusive }
+    return if (next > 0 && this[next - 1].t < snap.start) next else -1
 }
+
+fun XmlNode.stretchAt(snap: ClosedFloatingPointRange<Float>): Int = keyframes.stretchAt(snap)
 
 fun XmlNode.retimed(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int): XmlNode {
     if (name == "speedMap" || name == "scene") return this
@@ -226,7 +265,10 @@ fun XmlNode.retimed(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int): Xml
         val ms = oldStart + t * (oldEnd - oldStart)
         return with("t", String.format(Locale.US, "%.6f", (ms - newStart) / (newEnd - newStart).coerceAtLeast(1)))
     }
-    return if (children.isEmpty()) this else copy(children = children.map { it.retimed(oldStart, oldEnd, newStart, newEnd) })
+    val paused = this["loopPause"]?.finiteFloat()?.let { pause ->
+        with("loopPause", (pause * (oldEnd - oldStart) / (newEnd - newStart).coerceAtLeast(1)).coerceIn(0f, 0.95f).toString())
+    } ?: this
+    return if (children.isEmpty()) paused else paused.copy(children = children.map { it.retimed(oldStart, oldEnd, newStart, newEnd) })
 }
 
 private fun blend(a: String, b: String, u: Float): String {
@@ -383,7 +425,14 @@ private fun Easing.cyclicHandles(): List<EasingHandle> {
     val crest = param(2, 0.5f, SHORTEST, 1 - SHORTEST)
     val floor = param(3, 0f, 0f, 1f)
     val unused = p.getOrNull(4)?.takeIf { it.isFinite() } ?: 0f
-    fun curve(a: Float = period, b: Float = sharpness, c: Float = crest, d: Float = floor) = copy(p = listOf(a, b, c, d, unused))
+    val pause = p.getOrNull(5)?.takeIf { it.isFinite() }?.coerceIn(0f, 0.9f)
+    val alt = p.getOrNull(6)?.takeIf { it.isFinite() }
+    fun curve(a: Float = period, b: Float = sharpness, c: Float = crest, d: Float = floor) =
+        copy(p = when {
+            alt != null && alt >= 0.5f -> listOf(a, b, c, d, unused, pause ?: 0f, 1f)
+            pause != null && pause > 0f -> listOf(a, b, c, d, unused, pause)
+            else -> listOf(a, b, c, d, unused)
+        })
     val top = crest * period
     return listOf(
         EasingHandle(sharpness * period, 1.5f, fromX = top, fromY = 1f) { x, _ -> curve(b = legal(x / period, 0f, 1f, sharpness)) },

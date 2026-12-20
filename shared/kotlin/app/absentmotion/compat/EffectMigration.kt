@@ -1,5 +1,6 @@
 package app.absentmotion.compat
 
+import android.graphics.BitmapFactory
 import app.absentmotion.model.finiteFloat
 import app.absentmotion.effects.EffectCatalog
 import app.absentmotion.effects.EffectDefinition
@@ -12,6 +13,8 @@ import app.absentmotion.model.keyframes
 import app.absentmotion.model.withKeyframes
 import app.absentmotion.model.valueAt
 import app.absentmotion.platform.Context
+import app.absentmotion.platform.Uri
+import app.absentmotion.platform.readAtMost
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -20,7 +23,11 @@ import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.withSign
 
-class EffectMigration(private val rules: Map<String, Rule>, private val catalog: EffectCatalog) {
+class EffectMigration(
+    private val rules: Map<String, Rule>,
+    private val catalog: EffectCatalog,
+    private val textureSize: (String) -> Pair<Int, Int>? = { null },
+) {
     class Conversion(
         val to: String?,
         val power: Float = 1f,
@@ -55,6 +62,7 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
         val ignoreWhenEnabled: String? = null,
         val bake: Boolean = false,
         val times: String? = null,
+        val otherwise: Float? = null,
     )
 
     class Turn(val quat: String, val spin: String, val to: List<String>, val inverse: Boolean = false, val sphere: Boolean = false)
@@ -68,11 +76,14 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
         val prefer: List<Rule> = emptyList(),
     )
 
-    data class Result(val scene: Scene, val converted: Map<String, Int>, val dropped: Set<String>) {
-        val changed: Boolean get() = converted.isNotEmpty()
-    }
+    data class Result(val scene: Scene, val converted: Map<String, Int>, val dropped: Set<String>, val changed: Boolean = converted.isNotEmpty())
 
     private val BlendAliases = mapOf("difference" to "diff", "add" to "linear-dodge", "luminosity" to "luminance")
+    private val textureProperties = rules.mapValues { (_, rule) ->
+        (rule.prefer + rule).flatMap { candidate ->
+            candidate.params.filterValues { conversions -> conversions.any { it?.per == "texture" } }.keys
+        }.toSet()
+    }.filterValues { it.isNotEmpty() }
 
     fun migrate(scene: Scene): Result {
         val converted = linkedMapOf<String, Int>()
@@ -82,7 +93,7 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
             val w = m["width"]?.finiteFloat()?.takeIf { it > 0f } ?: return@mapNotNull null
             val h = m["height"]?.finiteFloat()?.takeIf { it > 0f } ?: return@mapNotNull null
             m["uri"]?.let { it to if (m["orientation"] in setOf("90", "270")) floatArrayOf(h, w) else floatArrayOf(w, h) }
-        }.toMap()
+        }.toMap(mutableMapOf<String, FloatArray?>())
         fun visit(node: XmlNode, dims: FloatArray, clipped: Boolean = false): XmlNode {
             val baseRule = if (node.name == "effect") rules[node["id"]] else null
             val chosen = baseRule?.let { r ->
@@ -114,7 +125,8 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
         var root = visit(scene.node, floatArrayOf(w, h, 0f, w, h, w, h))
         val foreign = root["am"]?.startsWith("com.alightcreative") == true
         if (foreign) root = root.copy(attrs = root.attrs + ("am" to "app.absentmotion") + ("alightImport" to "true") + ("alightPivots" to "true"), children = root.children.map { heldGroup(alightStrokes(pixelText(premulBlend(squaredBlendOpacity(it))))) }).let(::pivotPlaced)
-        return Result(if (converted.isEmpty() && !renamed && !foreign) scene else Scene(root), converted, dropped)
+        val modified = converted.isNotEmpty() || renamed || foreign
+        return Result(if (!modified) scene else Scene(root), converted, dropped, modified)
     }
 
     private fun oldAlightCube(effect: XmlNode): XmlNode? {
@@ -125,12 +137,20 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
         return if (missing.isEmpty()) null else effect.copy(children = effect.children + missing.map { edge.with("name", it) })
     }
 
-    private fun layerDims(layer: XmlNode, dims: FloatArray, media: Map<String, FloatArray>): FloatArray {
+    private fun layerDims(layer: XmlNode, dims: FloatArray, media: MutableMap<String, FloatArray?>): FloatArray {
         val size = sizeOf(layer)
         val scale = transformOf(layer, "scale")?.split(',')?.mapNotNull { it.trim().finiteFloat() }.orEmpty()
         val sx = abs(scale.getOrElse(0) { 1f }); val sy = abs(scale.getOrElse(1) { scale.getOrElse(0) { 1f } })
         val w = size?.get(0) ?: dims[0]; val h = size?.get(1) ?: dims[1]
-        val texture = (if (layer["fillType"] == "media") media[layer["fillImage"] ?: layer["fillVideo"]] else null)?.let { floatArrayOf(w / it[0], h / it[1]) }
+        val uri = (layer["fillImage"] ?: layer["fillVideo"]).takeIf { layer["fillType"] == "media" }
+        if (uri != null && uri !in media && layer.children.any { child ->
+                val names = textureProperties[child["id"]]
+                child.name == "effect" && names != null && child.children.any { it.name == "property" && it["name"] in names }
+            }) {
+            media[uri] = textureSize(uri)?.takeIf { (width, height) -> width > 0 && height > 0 }
+                ?.let { (width, height) -> floatArrayOf(width.toFloat(), height.toFloat()) }
+        }
+        val texture = media[uri]?.let { floatArrayOf(w / it[0], h / it[1]) }
         val texel = when {
             texture == null -> floatArrayOf(1f, 1f)
             layer["mediaFillMode"] == "fill" -> FloatArray(2) { maxOf(texture[0], texture[1]) }
@@ -364,7 +384,7 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
         val picked = if (component >= 0) listOf(parts.getOrElse(component) { "0" }) else if (c.take > 0) parts.take(c.take) else parts
         val numbers = picked.map { p ->
             val n = p.trim().finiteFloat() ?: return t
-            c.values[n.toInt().toString()]?.takeIf { n % 1f == 0f } ?: n
+            c.values[n.toInt().toString()]?.takeIf { n % 1f == 0f } ?: c.otherwise ?: n
         }.let { n -> if (n.size == 1 && component < 0 && c.pad.isNotEmpty()) c.pad.map { if (it.isNaN()) n[0] else it } else n }
         if (c.polar && numbers.size >= 2) return formatFloats(floatArrayOf(Math.toDegrees(atan2(-numbers[1], numbers[0]).toDouble()).toFloat() * c.scale + c.offset))
         val whole = when (c.per) { "width" -> dims[0]; "height" -> dims[1]; "short" -> minOf(dims[0], dims[1]); "spanWidth" -> dims.getOrElse(3) { dims[0] }; "spanHeight" -> dims.getOrElse(4) { dims[1] }
@@ -377,7 +397,7 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
             val base = shown * c.signs.getOrElse(i) { 1f } + c.pre.getOrElse(i) { 0f }
             val raised = if (c.power == 1f) base else abs(base).pow(c.power).withSign(base)
             val moved = raised * c.scale * size / divisor + c.offset + shift + if (c.turn) dims.getOrElse(2) { 0f } else 0f
-            (if (c.wrap > 0f) moved.mod(c.wrap) else moved).let { if (clamp) it.coerceIn(c.min, c.max) else it }
+            (if (c.wrap > 0f && clamp) moved.mod(c.wrap) else moved).let { if (clamp) it.coerceIn(c.min, c.max) else it }
         })
     }
 
@@ -386,12 +406,20 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
         private const val LIFT = "com.alightcreative.effects.lift"
 
         fun read(context: Context, catalog: EffectCatalog = EffectCatalog.read(context)): EffectMigration =
-            parse(context.assets.open(ASSET).bufferedReader().use { it.readText() }, catalog)
+            parse(context.assets.open(ASSET).bufferedReader().use { it.readText() }, catalog) { uri ->
+                runCatching {
+                    val header = context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readAtMost(256 * 1024) }
+                        ?: return@runCatching null
+                    val info = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(header, 0, header.size, info)
+                    info.outWidth to info.outHeight
+                }.getOrNull()
+            }
 
-        fun parse(json: String, catalog: EffectCatalog): EffectMigration {
+        fun parse(json: String, catalog: EffectCatalog, textureSize: (String) -> Pair<Int, Int>? = { null }): EffectMigration {
             val root = JSONObject(json)
             val rules = root.keys().asSequence().associateWith { id -> parseRule(root.getJSONObject(id)) }
-            return EffectMigration(rules, catalog)
+            return EffectMigration(rules, catalog, textureSize)
         }
 
         private fun parseRule(rule: JSONObject): Rule {
@@ -448,6 +476,7 @@ class EffectMigration(private val rules: Map<String, Rule>, private val catalog:
             json.optString("ignoreWhenEnabled").takeIf { it.isNotEmpty() },
             json.optBoolean("bake"),
             json.optString("times").takeIf { it.isNotEmpty() },
+            json.optDouble("otherwise").toFloat().takeIf { it.isFinite() },
         )
     }
 }

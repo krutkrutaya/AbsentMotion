@@ -38,9 +38,18 @@ private data class StripRequest(val uri: String, val version: String?, val tiles
 
 private val thumbnails = BoundedCache<FrameKey, ImageBitmap>(256)
 private val versions = MutableStateFlow(SourceVersions())
-private val retrieving = Mutex()
+private val uriLocks = Array(16) { Mutex() }
+private val grabSlots = kotlinx.coroutines.sync.Semaphore(2)
 
-internal fun dropVideoThumbnails() = thumbnails.clear()
+private suspend inline fun <T> withStripLock(uri: String, crossinline block: suspend () -> T): T {
+    val mutex = uriLocks[Math.floorMod(uri.hashCode(), uriLocks.size)]
+    return mutex.withLock { grabSlots.acquire(); try { block() } finally { grabSlots.release() } }
+}
+
+internal fun dropVideoThumbnails() {
+    thumbnails.clear()
+    versions.value = SourceVersions()
+}
 
 internal fun distrustVideoThumbnails() = versions.update { it.copy(trusted = false) }
 
@@ -79,7 +88,7 @@ internal fun videoStripPicture(layer: Layer, scene: Scene, fromMs: Float, toMs: 
         if (version != request.version) { versions.update { it.with(uri, version) }; return@produceState }
         val known = cachedFrames(uri, version, tiles)
         if (version == null || known.size == tiles.size || value?.key?.uri != uri) value = Stamped(request, known)
-        if (version != null && known.size < tiles.size) value = Stamped(request, withContext(Dispatchers.IO) { retrieving.withLock { thumbnailsAt(context, uri, version, tiles) } }.ifEmpty { known })
+        if (version != null && known.size < tiles.size) value = Stamped(request, withContext(Dispatchers.IO) { withStripLock(uri) { thumbnailsAt(context, uri, version, tiles) } }.ifEmpty { known })
     }
     val pictures = shown.of(request) ?: seed.takeIf { it.size == tiles.size } ?: shown?.takeIf { it.key.uri == uri }?.value?.takeIf { it.size > seed.size } ?: seed
     val bitmap = pictures.firstOrNull()?.second ?: return null
@@ -105,7 +114,7 @@ internal fun tileReach(tiles: List<Pair<Int, Long>>, index: Int): Long {
 
 internal suspend fun videoFrameSample(context: Context, uri: String, timeUs: Long): ImageBitmap? {
     val version = withContext(Dispatchers.IO) { thumbnailVersion(context, uri) } ?: return null
-    return withContext(Dispatchers.IO) { retrieving.withLock { thumbnailsAt(context, uri, version, listOf(0 to timeUs)) } }.firstOrNull()?.second
+    return withContext(Dispatchers.IO) { withStripLock(uri) { thumbnailsAt(context, uri, version, listOf(0 to timeUs)) } }.firstOrNull()?.second
 }
 
 private suspend fun thumbnailsAt(context: Context, uri: String, version: String, tiles: List<Pair<Int, Long>>): List<Pair<Int, ImageBitmap>> {
@@ -123,7 +132,13 @@ private suspend fun thumbnailsAt(context: Context, uri: String, version: String,
             }
             val time = pts.ptsAt(timeUs)
             val key = FrameKey(uri, version, timeUs)
-            val picture = thumbnails[key] ?: (retriever ?: openGrabber(context, Uri.parse(openableUri(source))).also { retriever = it }).tileFrame(time, tileReach(tiles, i), 160, 96)?.asImageBitmap()?.also { thumbnails[key] = it }
+            val picture = try {
+                thumbnails[key] ?: (retriever ?: openGrabber(context, Uri.parse(openableUri(source))).also { retriever = it }).tileFrame(time, tileReach(tiles, i), 160, 96)?.asImageBitmap()?.also { thumbnails[key] = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             picture?.let { projectTime to it }
         }
     } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } finally { retriever?.release() }

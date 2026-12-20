@@ -30,6 +30,7 @@ internal fun codecCost(codec: Codec): Double = when (codec) {
     Codec.Hevc -> 1.3
     Codec.Vp9 -> 2.0
     Codec.Av1 -> 2.5
+    Codec.ProRes -> 1.5
 }
 
 internal fun estimateExportMs(
@@ -189,6 +190,9 @@ internal class ExportClock(private val plannedMs: Long?, private val startNs: Lo
 
     private fun planLeft(nowNs: Long): Double? = plannedMs?.takeIf { it > 0 }?.let { (it / 1000.0 - (nowNs - startNs) / 1e9).coerceAtLeast(0.0) }
 }
+
+fun leftClock(seconds: Int): String? =
+    if (seconds < 60) null else "%d:%02d".format(java.util.Locale.ROOT, seconds / 60, seconds % 60)
 
 fun timeLabel(ms: Long): UiText = when {
     ms < 10_000 -> txt(R.string.export_time_few_seconds)

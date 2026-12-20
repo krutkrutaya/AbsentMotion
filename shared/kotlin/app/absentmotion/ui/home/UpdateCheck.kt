@@ -1,6 +1,7 @@
 package app.absentmotion.ui.home
 
 import app.absentmotion.platform.readAtMost
+import app.absentmotion.ui.AppDialog
 import app.absentmotion.globalState
 import android.os.Build
 import androidx.compose.foundation.background
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import app.absentmotion.platform.LocalContext
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -149,7 +149,7 @@ internal fun parseReleases(json: String, flavour: String = app.absentmotion.Buil
 private fun releaseOf(release: JSONObject, flavour: String, source: UpdateSource, abi: String?): Release? {
     val tag = release.optString("tag_name").trim()
     if (Version.parse(tag) == null) return null
-    val page = release.optString("html_url").takeIf { it.startsWith("$HOME_PAGE/", ignoreCase = true) } ?: "$HOME_PAGE/releases/latest"
+    val page = release.optString("html_url").takeIf { it.startsWith("$UPDATE_HOME/", ignoreCase = true) } ?: "$UPDATE_HOME/releases/latest"
     val version = tag.removePrefix("v").removePrefix("V")
     return Release(version, page, apkOf(release, tag, version, flavour, source, abi))
 }
@@ -199,9 +199,14 @@ internal fun installerName(names: List<String>, version: String, os: String = Sy
     val own = installerExtensions(os, site)
     val wanted = if (arch.contains("aarch64", ignoreCase = true) || arch.contains("arm", ignoreCase = true)) ARM_TAGS else INTEL_TAGS
     val others = (ARM_TAGS + INTEL_TAGS) - wanted.toSet()
-    val candidates = names.filter { n -> n.startsWith("absentmotion", ignoreCase = true) && version in n && own.any { n.endsWith(it, ignoreCase = true) } && others.none { n.contains(it, ignoreCase = true) } }
+    val versionRegex = Regex("(?<![0-9A-Za-z.])${Regex.escape(version)}(?![0-9A-Za-z.])")
     return own.firstNotNullOfOrNull { ext ->
-        val list = candidates.filter { it.endsWith(ext, ignoreCase = true) }
+        val list = names.filter { n ->
+            n.startsWith("absentmotion", ignoreCase = true) &&
+                n.endsWith(ext, ignoreCase = true) &&
+                versionRegex.containsMatchIn(n.dropLast(ext.length)) &&
+                others.none { n.contains(it, ignoreCase = true) }
+        }
         list.firstOrNull { c -> wanted.any { c.contains(it, ignoreCase = true) } } ?: list.firstOrNull()
     }
 }
@@ -215,7 +220,7 @@ internal fun isNewer(latest: String, current: String): Boolean? {
 internal data class Outdated(val installed: String, val newest: String, val link: String)
 
 internal fun outdatedHint(allowed: Boolean, installed: String, newest: String?, link: String?): Outdated? {
-    if (!allowed || newest == null || link == null || !link.startsWith("$HOME_PAGE/", ignoreCase = true)) return null
+    if (!allowed || newest == null || link == null || !link.startsWith("$UPDATE_HOME/", ignoreCase = true)) return null
     return if (isNewer(newest, installed) == true) Outdated(installed, newest, link) else null
 }
 
@@ -284,7 +289,7 @@ internal fun UpdateAskDialog(settings: AppSettings) {
         }
         return
     }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = {},
         text = {
             Column {

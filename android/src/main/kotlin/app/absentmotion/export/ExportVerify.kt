@@ -47,16 +47,26 @@ internal const val AudioOverhangUs = 100_000L
 
 internal const val LookCells = 8
 
+internal fun lookSize(width: Int, height: Int): Pair<Int, Int> {
+    val scale = minOf(1f, 1080f / maxOf(width, height, 1))
+    return maxOf(1, (width * scale).toInt()) to maxOf(1, (height * scale).toInt())
+}
+
 internal fun lookDistance(a: FloatArray, b: FloatArray): Float = a.indices.sumOf { kotlin.math.abs(a[it] - b[it]).toDouble() }.toFloat() / a.size.coerceAtLeast(1)
+
+internal fun flatLook(look: FloatArray): Boolean = (look.maxOrNull() ?: 0f) - (look.minOrNull() ?: 0f) <= 0.02f
+
+internal fun lostPicture(drawn: FloatArray, seen: FloatArray): Boolean = flatLook(seen) && (drawn.maxOrNull() ?: 0f) - (drawn.minOrNull() ?: 0f) >= 0.06f
 
 internal fun middleLooksRight(drawn: FrameLooks, decodedFirst: FloatArray, decodedMiddle: FloatArray): Boolean {
     if (lookDistance(drawn.middle, decodedMiddle) > 0.2f) return false
+    if (flatLook(decodedFirst) && lostPicture(drawn.middle, decodedMiddle)) return false
     return !(lookDistance(decodedFirst, decodedMiddle) < 0.01f && lookDistance(drawn.first, drawn.middle) > 0.06f)
 }
 
 internal fun isUnchecked(expect: Expectation, videoIndex: Int, first: Boolean?): Boolean = expect.video && videoIndex >= 0 && first == null
 
-internal fun firstLooksRight(drawn: FrameLooks, decodedFirst: FloatArray): Boolean = lookDistance(drawn.first, decodedFirst) <= 0.2f
+internal fun firstLooksRight(drawn: FrameLooks, decodedFirst: FloatArray): Boolean = lookDistance(drawn.first, decodedFirst) <= 0.2f && !lostPicture(drawn.first, decodedFirst)
 
 internal fun uprightLook(look: FloatArray, degrees: Int): FloatArray {
     val n = LookCells - 1
@@ -134,11 +144,13 @@ suspend fun verifyExport(context: Context, uri: Uri, expect: Expectation): Verif
         val listed = formats.map { f ->
             ProbedTrack(f.getString(MediaFormat.KEY_MIME).orEmpty(), if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L)
         }
-        val tracks = withFfampAudio(listed, expect) { app.absentmotion.media.ffampTrackUs(context, uri, "audio/") }
-        val videoIndex = tracks.indexOfFirst { it.mime.startsWith("video/") }
+        val tracks = withFfampAudio(listed, expect) { app.absentmotion.media.ffampTrackUs(context, uri, "audio/") }.let { found ->
+            if (expect.video && found.none { it.mime.startsWith("video/") }) app.absentmotion.media.ffampTrackUs(context, uri, "video/")?.takeIf { it > 0 }?.let { found + ProbedTrack("video/x-ffamp", it) } ?: found else found
+        }
+        val videoIndex = listed.indexOfFirst { it.mime.startsWith("video/") }
         val frames = if (videoIndex >= 0) decodeFrames(extractor, videoIndex, formats[videoIndex], expect.looks) else Decoded()
         Verification(judge(tracks, expect, frames.first, frames.last, frames.middle, frames.firstLooks), tracks.maxOfOrNull { it.durationUs } ?: 0, frames.first, frames.last,
-            SystemClock.elapsedRealtime() - start, frames.middle, frames.firstLooks, unchecked = isUnchecked(expect, videoIndex, frames.first))
+            SystemClock.elapsedRealtime() - start, frames.middle, frames.firstLooks, unchecked = isUnchecked(expect, tracks.indexOfFirst { it.mime.startsWith("video/") }, frames.first))
     } catch (e: Exception) {
         Verification(listOf(txt(R.string.export_verify_unreadable, e.message ?: e.javaClass.simpleName)), 0, null, null, SystemClock.elapsedRealtime() - start)
     } finally {

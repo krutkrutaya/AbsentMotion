@@ -452,13 +452,13 @@
     },
     {
       "id": "ai.smooth_clip",
-      "name": "AI Smooth clip",
-      "where": "ai/ClipSmooth.kt, ai/AiSmooth.kt, panels/SpeedPanel.kt",
+      "name": "Smooth Slowmo (Home tool and Effects AI feature with Standard/Pro RIFE models and Before/After preview)",
+      "where": "ai/ClipSmooth.kt, ai/AiSmooth.kt, ui/home/SmoothSlowmoScreen.kt, ui/editor/effects/EffectBrowser.kt",
       "android": "works",
       "macos": "works",
       "windows": "untested",
       "linux": "untested",
-      "note": "ncnn + RIFE on the CPU in the desktop library; Mac tested at all three levels"
+      "note": "RIFE 4.25 lite (Standard/Fast) and RIFE 4.26 large (Pro/Best) on both mobile and PC; searchable in Effects and Quick Effects via alias twixtor"
     },
     {
       "id": "ai.enhance",
@@ -1581,6 +1581,16 @@
       "note": "Smooth Clip renders blend or flow frames for desktop preview."
     },
     {
+      "id": "fx.bumpmap2",
+      "name": "Bump Map 2 with bundled textures, layer brightness, and Alight project import",
+      "where": "shared/assets/effects/bumpmap2.json, shared/cpp/effects.cpp, shared/assets/effects/foreign.json",
+      "android": "untested",
+      "macos": "works",
+      "windows": "untested",
+      "linux": "untested",
+      "note": "Shared SkSL renders all textures on macOS. Alight import is covered by JVM tests."
+    },
+    {
       "id": "fx.blur_and_particles",
       "name": "Native effects: blur, glow, particles, 3D pieces, warp, text animation",
       "where": "effects/, shared/cpp",
@@ -1734,6 +1744,16 @@
       "windows": "untested",
       "linux": "untested",
       "note": "Phone: saved sizes are tiles on a second page of the aspect row, hold a tile for Rename or Delete; any number can be saved. PC: chips, right-click"
+    },
+    {
+      "id": "editor.sprite_controller",
+      "name": "2D Sprite Controller and 2D Collider effects (sprite states, sprite sheet slicer, joystick recording with walk, run and sprint speeds, collider walls)",
+      "where": "model/SpriteController.kt, editor/SpriteSteer.kt, ui/editor/panels/SpriteControllerPanel.kt, shared/cpp/scene.cpp",
+      "android": "works",
+      "macos": "works",
+      "windows": "untested",
+      "linux": "untested",
+      "note": "Effects with a bigger controller page: on-screen joystick (arrow keys or WASD and Shift on computers), Record writes position keyframes at the character's speed, colliders block and slide; 4-way, 2-way and keyframed states, sprite sheet slicing and crisp pixel-art sampling in the C++ renderer."
     }
   ],
   "android_only": {

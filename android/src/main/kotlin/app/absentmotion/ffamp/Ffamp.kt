@@ -56,7 +56,11 @@ internal object FfampNative {
     external fun audioClose(audio: Long)
     external fun merge(video: String, audio: String, output: String, progress: java.util.function.DoublePredicate?): String?
     external fun rewrap(input: String, output: String, progress: java.util.function.DoublePredicate?): String?
-    external fun picture(y: ByteBuffer, u: ByteBuffer, v: ByteBuffer, yRow: Int, uvRow: Int, width: Int, height: Int, coefficients: IntArray): Long
+    external fun clearOpen(path: String, width: Int, height: Int, fps: Int): Long
+    external fun clearFrame(handle: Long, rgba: ByteArray): Boolean
+    external fun clearFinish(handle: Long): String?
+    external fun clearClose(handle: Long)
+    external fun picture(y: ByteBuffer, u: ByteBuffer, v: ByteBuffer, alpha: ByteBuffer?, yRow: Int, uvRow: Int, width: Int, height: Int, coefficients: IntArray): Long
     external fun pictureBuffer(picture: Long): android.hardware.HardwareBuffer?
     external fun pictureRelease(picture: Long)
 }
@@ -78,6 +82,7 @@ internal class FfampSource private constructor(private val descriptor: ParcelFil
                 setInteger(MediaFormat.KEY_WIDTH, v[1].toInt())
                 setInteger(MediaFormat.KEY_HEIGHT, v[2].toInt())
                 if (v[3] != 0L) setInteger(MediaFormat.KEY_ROTATION, v[3].toInt())
+                if (v[14] != 0L) setString("am-pixels", "yuva")
                 if (v[17] > 0) setInteger(MediaFormat.KEY_PROFILE, v[17].toInt())
                 if (v[18] > 0) setInteger(MediaFormat.KEY_LEVEL, v[18].toInt())
                 if (v[6] > 0 && v[7] > 1) {
@@ -218,6 +223,7 @@ internal class FfampRetriever(context: Context, uri: Uri) : FrameGrabber {
     private val source = FfampSource.open(context, uri)
     private val video = source.first(1)
     private var reader: FrameReader? = null
+    private var table: Table? = null
 
     init {
         if (video < 0) {
@@ -241,8 +247,18 @@ internal class FfampRetriever(context: Context, uri: Uri) : FrameGrabber {
 
     override fun scaledFrame(timeUs: Long, option: Int, width: Int, height: Int): Bitmap? {
         val frames = reader ?: FrameReader(context, uri).also { reader = it }
-        val wanted = if (option == MediaMetadataRetriever.OPTION_CLOSEST) nearestStamp(frames.timestamps, timeUs) else frames.timestamps.let { stamps ->
-            stamps.lastOrNull { it <= timeUs } ?: stamps.firstOrNull() ?: timeUs
+        val wanted = when (option) {
+            MediaMetadataRetriever.OPTION_CLOSEST -> nearestStamp(frames.timestamps, timeUs)
+            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC, MediaMetadataRetriever.OPTION_NEXT_SYNC, MediaMetadataRetriever.OPTION_CLOSEST_SYNC -> {
+                val t = table ?: Table(source, video).also { table = it }
+                val idx = when (option) {
+                    MediaMetadataRetriever.OPTION_PREVIOUS_SYNC -> t.syncBefore(timeUs)
+                    MediaMetadataRetriever.OPTION_NEXT_SYNC -> t.syncAfter(timeUs).takeIf { it < t.count } ?: t.syncBefore(timeUs)
+                    else -> t.syncNear(timeUs)
+                }
+                t.pts.getOrElse(idx) { nearestStamp(frames.timestamps, timeUs) }
+            }
+            else -> frames.timestamps.lastOrNull { it <= timeUs } ?: frames.timestamps.firstOrNull() ?: timeUs
         }
         val turn = Math.floorMod(source.info(video)[3].toInt(), 360)
         val sideways = turn % 180 != 0
@@ -254,6 +270,7 @@ internal class FfampRetriever(context: Context, uri: Uri) : FrameGrabber {
     override fun release() {
         reader?.close()
         reader = null
+        table = null
         source.close()
     }
 }
@@ -277,7 +294,7 @@ internal object FfampMedia : FfampReaders {
 }
 
 internal class SoftFrame(yuv: Yuv, pts: Long, standard: Int, fullRange: Boolean) : DecodedFrame {
-    private var picture = FfampNative.picture(yuv.y, yuv.u, yuv.v, yuv.yRow, yuv.uvRow, yuv.width, yuv.height, yuvToRgb(shownStandard(standard, yuv.height), fullRange)).also { check(it != 0L) { "cannot make a ${yuv.width} x ${yuv.height} picture" } }
+    private var picture = FfampNative.picture(yuv.y, yuv.u, yuv.v, yuv.alpha, yuv.yRow, yuv.uvRow, yuv.width, yuv.height, yuvToRgb(shownStandard(standard, yuv.height), fullRange)).also { check(it != 0L) { "cannot make a ${yuv.width} x ${yuv.height} picture" } }
     override val timestamp: Long = pts * 1000
     override val cropRect = android.graphics.Rect(0, 0, yuv.width, yuv.height)
     override val hardwareBuffer: android.hardware.HardwareBuffer? get() = if (picture == 0L) null else FfampNative.pictureBuffer(picture)
@@ -310,7 +327,7 @@ internal class FfampSoftFrames private constructor(context: Context, uri: String
     private val table = Table(source, track)
     private val shape = source.info(track)
     private var frame = ByteBuffer.allocateDirect((shape[1] * shape[2] * 3 / 2 + shape[1] * 2 + shape[2] * 2 + 64).toInt())
-    private val dims = IntArray(3)
+    private val dims = IntArray(4)
     private var next = 0
     private var queued = 0
     private var drained = false
@@ -348,7 +365,7 @@ internal class FfampSoftFrames private constructor(context: Context, uri: String
             }
             val stamp = FfampNative.videoTake(video, frame, dims)
             if (stamp == Long.MIN_VALUE + 2) {
-                val needed = dims[0] * dims[1] + 2 * ((dims[0] + 1) / 2) * ((dims[1] + 1) / 2)
+                val needed = dims[0] * dims[1] * (1 + dims[3]) + 2 * ((dims[0] + 1) / 2) * ((dims[1] + 1) / 2)
                 if (needed <= frame.capacity()) throw IOException("FFamp cannot hand over a ${dims[0]} x ${dims[1]} picture")
                 frame = ByteBuffer.allocateDirect(needed)
                 continue
@@ -368,7 +385,8 @@ internal class FfampSoftFrames private constructor(context: Context, uri: String
                 val y = frame.duplicate().apply { position(0); limit(luma) }.slice()
                 val u = frame.duplicate().apply { position(luma); limit(luma + chroma) }.slice()
                 val v = frame.duplicate().apply { position(luma + chroma); limit(luma + 2 * chroma) }.slice()
-                val yuv = Yuv(y, dims[0], 1, u, v, cw, 1, 0, 0, dims[0], dims[1])
+                val alpha = if (dims[3] != 0) frame.duplicate().apply { position(luma + 2 * chroma); limit(2 * luma + 2 * chroma) }.slice() else null
+                val yuv = Yuv(y, dims[0], 1, u, v, cw, 1, 0, 0, dims[0], dims[1], alpha)
                 while (i < wanted.size && wanted[i] <= stamp) consume(wanted[i++], yuv)
             }
         }
@@ -416,6 +434,7 @@ internal class FfampPcm private constructor(private val source: FfampSource, pri
         val s = FfampNative.audioShape(audio)
         rate = s[0].toInt()
         channels = s[1].toInt()
+        require(rate > 0 && channels > 0) { "bad audio shape $rate Hz, $channels channels" }
         length = s[2]
         gains = if (channels > 2) downmixGains(channels, (s.getOrElse(3) { 0L } shl 2).toInt()) else null
         floats = FloatArray(CHUNK * channels)
@@ -470,10 +489,17 @@ internal class FfampPcm private constructor(private val source: FfampSource, pri
 
         fun openIfNeeded(context: Context, uri: String, rescue: Boolean = false): PcmSource? {
             val source = runCatching { FfampSource.open(context, uri) }.getOrNull() ?: return null
-            val track = source.first(2)
-            val audio = if (track >= 0 && (rescue || !source.systemDecodes(track) || source.info(track).let { pcmNeedsFfamp(it[15], it[16], it.getOrElse(20) { 0L }) })) FfampNative.audioOpen(source.handle, track) else 0L
-            if (audio == 0L) { source.close(); return null }
-            return FfampPcm(source, audio, source.info(track)[19])
+            var audio = 0L
+            try {
+                val track = source.first(2)
+                audio = if (track >= 0 && (rescue || !source.systemDecodes(track) || source.info(track).let { pcmNeedsFfamp(it[15], it[16], it.getOrElse(20) { 0L }) })) FfampNative.audioOpen(source.handle, track) else 0L
+                if (audio == 0L) { source.close(); return null }
+                return FfampPcm(source, audio, source.info(track)[19])
+            } catch (e: Exception) {
+                if (audio != 0L) FfampNative.audioClose(audio)
+                source.close()
+                throw e
+            }
         }
 
         fun frameAt(us: Long, lead: Long, rate: Int, length: Long): Long = ((us - lead).coerceAtLeast(0) * rate / 1_000_000L).coerceAtMost(length)

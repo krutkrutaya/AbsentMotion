@@ -471,7 +471,13 @@ bool SeeLayers(const std::vector<Layer>& layers, int width, int height, bool top
         if (l.kind != "camera") {
             const Seen s = Look(now, p);
             d = s.depth;
-            drop = !s.visible;
+            if (l.kind == "model") {
+                const float sx = std::fabs(p.scale.fX), sy = std::fabs(p.scale.fY), sz = std::sqrt(sx * sy);
+                const float reach = std::fabs(l.value("size", 0, l.localTime(timeMs), 200)) * std::max({sx, sy, sz}) + std::hypot(p.pivot.fX * sx, p.pivot.fY * sy);
+                drop = !(d + reach >= kNearest);
+            } else {
+                drop = !s.visible;
+            }
             copy.projected = Solid(l, p) || (camera && now.tilt != SkM44() && Spatial(l, p, timeMs));
             if (camera) {
                 SkPoint was = s.location;
@@ -495,7 +501,11 @@ bool SeeLayers(const std::vector<Layer>& layers, int width, int height, bool top
     }
     std::vector<size_t> order(starts.size());
     std::iota(order.begin(), order.end(), 0);
-    const auto farther = [&](size_t a, size_t b) { return depth[starts[a]] > depth[starts[b]]; };
+    const auto farther = [&](size_t a, size_t b) {
+        const float da = depth[starts[a]], db = depth[starts[b]];
+        if (std::isnan(da) || std::isnan(db)) return !std::isnan(da) && std::isnan(db);
+        return da > db;
+    };
     const auto mark = [&](size_t k, int run) {
         const size_t end = k + 1 < starts.size() ? starts[k + 1] : copies.size();
         for (size_t i = starts[k]; i < end; i++) copies[i].sight.run = run;

@@ -317,8 +317,12 @@ private class Plan(val anchors: List<Double>, val at: (Double) -> Pull)
 private fun Layer.withLocationShift(scene: Scene, plan: Plan, hat: Hat?, pick: (Pull) -> DoubleArray, onPath: Boolean): Layer {
     val transform = node.child("transform") ?: XmlNode("transform")
     val marks = plan.anchors.map { tOf(it).coerceIn(0f, 1f) }
+    val shift = { t: Float -> pick(plan.at(msOf(t))) }
+    val first = marks.firstOrNull()?.let(shift)
+    val still = onPath && hat == null && transform.child("location")?.isKeyframed != true && first != null &&
+        marks.all { t -> shift(t).let { p -> p.indices.all { abs(p[it] - first[it]) < 1e-6 } } }
     val location = (transform.child("location") ?: XmlNode("location", mapOf("value" to formatFloats(floatArrayOf(0f, 0f, 0f)))))
-        .withShift({ t -> pick(plan.at(msOf(t))) }, marks, hat, floatArrayOf(0f, 0f, 0f))
+        .withShift(shift, if (still) emptyList() else marks, hat, floatArrayOf(0f, 0f, 0f))
     var out = copy(node = node.withChild("transform", transform.withChild("location", location)))
     if (onPath && followsPath(scene)) {
         val index = effects.indexOfFirst { it["id"] == "absent.movealongpath" && it["hidden"] != "true" }
@@ -367,7 +371,7 @@ private fun Scene.pull(layer: Layer, ms: Double, dx: Float, dy: Float): Pull {
     return Pull(own, child, world)
 }
 
-private fun bake(times: List<Double>, probe: (Double) -> DoubleArray): List<Double> {
+private fun bake(times: List<Double>, steadyMs: Double, probe: (Double) -> DoubleArray): List<Double> {
     val xs = times.distinct().sorted().toMutableList()
     if (xs.size < 2) return emptyList()
     val seen = HashMap<Double, DoubleArray>()
@@ -383,7 +387,8 @@ private fun bake(times: List<Double>, probe: (Double) -> DoubleArray): List<Doub
     }
     val queue = PriorityQueue<Triple<Double, Double, Double>>(11, compareByDescending { it.first })
     xs.zipWithNext { a, b -> queue.add(Triple(miss(a, b), a, b)) }
-    if (queue.all { it.first < 1e-9 } && xs.all { x -> at(x).indices.all { abs(at(x)[it] - at(xs[0])[it]) < 1e-9 } }) return emptyList()
+    val steady = probe(steadyMs)
+    if (seen.values.all { p -> p.indices.all { abs(p[it] - steady[it]) <= BAKE_TOLERANCE } }) return emptyList()
     var added = 0
     while (added < BAKE_LIMIT) {
         val (error, a, b) = queue.poll() ?: break
@@ -404,7 +409,7 @@ private fun Scene.planFor(layer: Layer, kids: List<Layer>, dx: Float, dy: Float,
     val hi = max(lo, span.maxOf { it.endTime }.toDouble())
     val times = chain.flatMap { it.motionTimes() } + if (chain.any { it.running }) listOf(lo, hi) else emptyList()
     val path = layer.followsPath(this)
-    val anchors = bake(times.map { it.coerceIn(lo, hi) }) { ms ->
+    val anchors = bake(times.map { it.coerceIn(lo, hi) }, seenMs.toDouble()) { ms ->
         pull(layer, ms, BAKE_REACH, 0f).watched(kids.isNotEmpty(), path) + pull(layer, ms, 0f, BAKE_REACH).watched(kids.isNotEmpty(), path)
     }
     val steady = if (anchors.isEmpty()) pull(layer, seenMs.toDouble(), dx, dy) else null
@@ -440,7 +445,7 @@ internal fun Scene.withPivotMoved(id: Long, timeMs: Int, x: Float, y: Float, see
 fun EditorState.setPivot(x: Float, y: Float, key: Any? = null) {
     val id = selectedId ?: return
     if (scene.layer(id)?.kind == "camera") return
-    edit(key, pivot = id) { it.withPivotMoved(id, sampleMs, x, y, timeMs) }
+    edit(key, pivot = id) { it.withPivotMoved(id, timeMs, x, y, timeMs) }
 }
 
 internal fun Scene.withPivotReset(id: Long, timeMs: Int, seenMs: Int = timeMs): Scene {
@@ -454,7 +459,23 @@ internal fun Scene.withPivotReset(id: Long, timeMs: Int, seenMs: Int = timeMs): 
 
 fun EditorState.resetPivot() {
     val id = selectedId ?: return
-    edit { it.withPivotReset(id, sampleMs, timeMs) }
+    edit { it.withPivotReset(id, timeMs, timeMs) }
+}
+
+internal fun Layer.changedMs(old: XmlNode, new: XmlNode): Pair<Double, Double>? {
+    if (old["loop"] != null || new["loop"] != null || endTime <= startTime) return null
+    val a = old.keyframes
+    val b = new.keyframes
+    if (a.isEmpty() || b.isEmpty()) return null
+    val most = minOf(a.size, b.size)
+    var same = 0
+    while (same < most && a[same] == b[same]) same++
+    if (same == a.size && same == b.size) return msOf(a[0].t).let { it to it }
+    var tail = 0
+    while (tail < most - same && a[a.size - 1 - tail] == b[b.size - 1 - tail]) tail++
+    val lo = if (same > 0) msOf(a[same - 1].t) else Double.NEGATIVE_INFINITY
+    val hi = if (tail > 0) msOf(a[a.size - tail].t) else Double.POSITIVE_INFINITY
+    return lo to hi
 }
 
 internal fun Scene.withRecordedPivot(id: Long, pivot: XmlNode): Scene {
@@ -467,13 +488,24 @@ internal fun Scene.withRecordedPivot(id: Long, pivot: XmlNode): Scene {
         val after = floats(pivot.valueAt(t), floatArrayOf(0f, 0f, 0f))
         pull(layer, ms, after[0] - before[0], after[1] - before[1])
     }
+    val span = layer.changedMs(oldPivot, pivot)
     fun compensate(target: Layer, ref: PropRef, fallback: FloatArray, pick: (Pull) -> DoubleArray): Layer {
         val element = target.element(ref) ?: XmlNode(ref.name, mapOf("value" to formatFloats(fallback)))
-        val first = frameAt(target.startTime)
-        val last = frameAt(target.endTime)
-        val times = ((first..last).map { frameTime(it).toDouble().coerceIn(target.startTime.toDouble(), target.endTime.toDouble()) } +
-            element.keyframes.map { target.msOf(it.t) } + pivot.keyframes.map { layer.msOf(it.t) } +
-            listOf(target.startTime.toDouble(), target.endTime.toDouble())).distinct().sorted()
+        val originals = element.keyframes
+        val keyMs = originals.map { target.msOf(it.t) }
+        val start = target.startTime.toDouble()
+        val end = target.endTime.toDouble()
+        val near = span?.takeIf { element["loop"] == null }?.let { (a, b) ->
+            (keyMs.lastOrNull { it <= a } ?: a).coerceIn(start, end) to (keyMs.firstOrNull { it >= b } ?: b).coerceIn(start, end)
+        }
+        val full = near == null || (near.first <= start && near.second >= end)
+        val lo = if (full) start else near.first
+        val hi = if (full) end else near.second
+        val first = frameAt(lo.toInt())
+        val last = frameAt(hi.toInt())
+        val times = ((first..last).map { frameTime(it).toDouble().coerceIn(lo, hi) } +
+            (keyMs + pivot.keyframes.map { layer.msOf(it.t) }).filter { full || it in lo..hi } +
+            listOf(lo, hi)).distinct().sorted()
         var moved = false
         var tolerance = 0.05f
         val samples = times.mapIndexed { index, ms ->
@@ -486,8 +518,12 @@ internal fun Scene.withRecordedPivot(id: Long, pivot: XmlNode): Scene {
             RecordedSample(index, t, value, t, t)
         }
         if (!moved) return target
-        val keys = simplifyRecording(samples, tolerance).map { Keyframe(it.time, it.value) }
-        return target.withElement(ref, element.withKeyframes(keys))
+        val simplified = simplifyRecording(samples, tolerance).map { Keyframe(it.time, it.value) }
+        if (full) return target.withElement(ref, element.withKeyframes(simplified))
+        val from = target.tOf(lo) + 1e-6f
+        val to = target.tOf(hi) - 1e-6f
+        val kept = originals.filter { it.t <= from || it.t >= to }
+        return target.withElement(ref, element.withKeyframes(kept + simplified.filter { s -> kept.none { abs(it.t - s.t) < 1e-6f } }))
     }
     var next = update(id) { compensate(it, PropRef.Location, floatArrayOf(0f, 0f, 0f), Pull::own).withElement(PropRef.Pivot, pivot) }
     if (layer.followsPath(this)) {

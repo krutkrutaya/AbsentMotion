@@ -16,10 +16,21 @@ data class XmlNode(
 ) {
     operator fun get(attr: String): String? = attrs[attr]
 
-    @Volatile private var layerCache: List<Layer>? = null
-    @Volatile private var idCache: Map<Long, XmlNode>? = null
-    @Volatile internal var trackCache: Any? = null
+    internal class SceneCache {
+        @Volatile var layers: List<Layer>? = null
+        @Volatile var ids: Map<Long, XmlNode>? = null
+        @Volatile var tracks: List<LayerTrack>? = null
+        @Volatile var media: List<MediaDeclaration>? = null
+    }
+
+    @Volatile private var sceneCache: SceneCache? = null
     @Volatile private var hashCache: Int = 0
+
+    internal fun sceneCache(): SceneCache = sceneCache ?: synchronized(this) {
+        sceneCache ?: SceneCache().also { sceneCache = it }
+    }
+
+    internal fun dropSceneCache() { sceneCache = null }
 
     override fun hashCode(): Int {
         val cached = hashCache
@@ -38,7 +49,6 @@ data class XmlNode(
 
     @Volatile internal var keyCache: List<Keyframe>? = null
     @Volatile internal var effectCache: List<XmlNode>? = null
-    @Volatile internal var mediaCache: List<MediaDeclaration>? = null
     @Volatile private var editFlagsCache: Int = -1
 
     internal fun editFlags(): Int {
@@ -55,13 +65,18 @@ data class XmlNode(
         editFlagsCache = flags
         return flags
     }
-    internal fun layerList(): List<Layer> =
-        layerCache ?: children.filter { it.name in Scene.LAYER_TAGS }.map { Layer(it) }.also { layerCache = it }
+    internal fun layerList(): List<Layer> {
+        val cache = sceneCache()
+        return cache.layers ?: children.mapNotNull { if (it.name in Scene.LAYER_TAGS) Layer(it) else null }.also { cache.layers = it }
+    }
 
-    internal fun layerNode(id: Long): XmlNode? = (idCache ?: HashMap<Long, XmlNode>().also { map ->
-        for (c in children) if (c.name in Scene.LAYER_TAGS) map.putIfAbsent(c["id"]?.toLongOrNull() ?: 0L, c)
-        idCache = map
-    })[id]
+    internal fun layerNode(id: Long): XmlNode? {
+        val cache = sceneCache()
+        return (cache.ids ?: HashMap<Long, XmlNode>().also { map ->
+            for (child in children) if (child.name in Scene.LAYER_TAGS) map.putIfAbsent(child["id"]?.toLongOrNull() ?: 0L, child)
+            cache.ids = map
+        })[id]
+    }
 
     fun child(name: String): XmlNode? = children.firstOrNull { it.name == name }
 
@@ -88,14 +103,20 @@ data class XmlNode(
         write(out, 0)
     }
 
-    private fun write(out: Appendable, depth: Int) {
-        repeat(depth) { out.append("  ") }
+    internal fun writeOpenTag(out: Appendable) {
         out.append('<').append(name)
         for ((key, value) in attrs) {
             out.append(' ').append(key).append("=\"")
             escape(out, value)
             out.append('"')
         }
+    }
+
+    internal fun writeAt(out: Appendable, depth: Int) = write(out, depth)
+
+    private fun write(out: Appendable, depth: Int) {
+        repeat(depth) { out.append("  ") }
+        writeOpenTag(out)
         if (children.isEmpty() && text.isEmpty()) {
             out.append(" />\n")
             return
@@ -134,19 +155,34 @@ data class XmlNode(
             if (depth > MAX_DEPTH) throw IllegalArgumentException(AppText.get(R.string.xml_err_too_deep, MAX_DEPTH.toString()))
             if (--budget[0] < 0) throw IllegalArgumentException(AppText.get(R.string.xml_err_too_many))
             val name = parser.name
-            val attrs = LinkedHashMap<String, String>()
-            for (i in 0 until parser.attributeCount) attrs[parser.getAttributeName(i)] = parser.getAttributeValue(i)
-            val children = ArrayList<XmlNode>()
-            val text = StringBuilder()
+            val count = parser.attributeCount
+            val attrs = when (count) {
+                0 -> emptyMap()
+                1 -> mapOf(parser.getAttributeName(0) to parser.getAttributeValue(0))
+                else -> LinkedHashMap<String, String>(count + count / 3 + 1).apply {
+                    for (i in 0 until count) put(parser.getAttributeName(i), parser.getAttributeValue(i))
+                }
+            }
+            var children: ArrayList<XmlNode>? = null
+            var text: StringBuilder? = null
             while (true) {
                 when (parser.next()) {
-                    XmlPullParser.START_TAG -> children += read(parser, depth + 1, budget)
-                    XmlPullParser.TEXT -> text.append(parser.text)
+                    XmlPullParser.START_TAG -> {
+                        val child = read(parser, depth + 1, budget)
+                        (children ?: ArrayList<XmlNode>().also { children = it }).add(child)
+                    }
+                    XmlPullParser.TEXT -> {
+                        val chunk = parser.text ?: ""
+                        if (chunk.isNotEmpty() && (name == "content" || !(chunk.isBlank() && (chunk.indexOf('\n') >= 0 || chunk.indexOf('\t') >= 0)))) {
+                            (text ?: StringBuilder().also { text = it }).append(chunk)
+                        }
+                    }
                     XmlPullParser.END_TAG -> break
                     XmlPullParser.END_DOCUMENT -> throw IllegalArgumentException(AppText.get(R.string.xml_err_unexpected_end, name))
                 }
             }
-            return XmlNode(name, attrs, children, if (children.isEmpty()) text.toString() else "")
+            val childList = children
+            return if (childList == null) XmlNode(name, attrs, text = text?.toString() ?: "") else XmlNode(name, attrs, childList)
         }
 
         private fun escape(out: Appendable, s: String) {

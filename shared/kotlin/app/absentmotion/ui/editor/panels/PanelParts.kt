@@ -104,19 +104,8 @@ internal val PanelShape = RoundedCornerShape(4.dp)
 
 internal fun Modifier.dimmed(): Modifier = alpha(0.35f)
 
-private val fixedFormats = HashMap<Int, String>()
-
-private val fixedFormatter = ThreadLocal.withInitial<java.util.Formatter> { java.util.Formatter(StringBuilder(32), Locale.US) }
-
-internal fun formatFixed(value: Float, decimals: Int): String {
-    val format = synchronized(fixedFormats) { fixedFormats.getOrPut(decimals) { "%.${decimals}f" } }
-    val formatter = fixedFormatter.get()!!
-    val out = formatter.out() as StringBuilder
-    out.setLength(0)
-    formatter.format(format, value)
-    val text = out.toString()
-    return if (text.trimStart('-').all { c -> c == '0' || c == '.' }) text.removePrefix("-") else text
-}
+internal fun formatFixed(value: Float, decimals: Int): String =
+    String.format(Locale.US, "%.${decimals}f", value).let { if (it.trimStart('-').all { c -> c == '0' || c == '.' }) it.removePrefix("-") else it }
 
 internal fun formatPlain(value: Float): String =
     if (!value.isFinite()) value.toString()
@@ -245,7 +234,8 @@ internal fun RulerSpinner(
                     return@awaitEachGesture
                 }
                 if (change == null) {
-                    lastTap[0] = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
+                    val lifted = currentEvent.changes.firstOrNull { it.id == down.id }
+                    if (lifted != null && !lifted.pressed && !lifted.isConsumed) lastTap[0] = lifted.uptimeMillis
                 } else {
                     if (!running[0]) { started(); running[0] = true }
                     horizontalDrag(change.id) { c ->
@@ -403,7 +393,7 @@ internal fun DoubleTapToType(
         typed = next
         if (next.text != last) { last = next.text; onValue(next.text) }
     }
-    val keys = if (!PlatformFeatures.desktop) Modifier else Modifier.onPreviewKeyEvent { event ->
+    val keys = if (!app.absentmotion.ui.adaptive.DeskLayout.keys) Modifier else Modifier.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown || event.key != Key.Escape || !focused) return@onPreviewKeyEvent false
         send(TextFieldValue(before[0]))
         focusManager.clearFocus()
@@ -411,7 +401,7 @@ internal fun DoubleTapToType(
     }
     Box(modifier, propagateMinConstraints = true) {
         field(Modifier.focusRequester(requester).onFocusChanged {
-            if (PlatformFeatures.desktop && it.isFocused && !focused) { before[0] = value; typed = TextFieldValue(value, TextRange(0, value.length)) }
+            if (app.absentmotion.ui.adaptive.DeskLayout.keys && it.isFocused && !focused) { before[0] = value; typed = TextFieldValue(value, TextRange(0, value.length)) }
             focused = it.isFocused
         }.then(keys), shown) { next -> if (!settling || next.text != shown.text) send(next) }
         if (doubleTap && !focused) Box(Modifier.matchParentSize().clearAndSetSemantics {}.focusProperties { canFocus = false }.typeOnDoubleTap(enabled) {

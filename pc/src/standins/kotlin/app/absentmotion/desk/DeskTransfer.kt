@@ -31,7 +31,7 @@ internal object DeskTransfer {
 
     fun markLayers() { runCatching { clipboard?.setContents(Layers, Layers) } }
 
-    fun layersOnClipboard(): Boolean = runCatching { clipboard?.isDataFlavorAvailable(LayerFlavor) ?: true }.getOrDefault(false)
+    fun layersOnClipboard(): Boolean = runCatching { clipboard?.isDataFlavorAvailable(LayerFlavor) ?: true }.getOrDefault(true)
 
     fun clipboard(inbox: File): Incoming? = runCatching { clipboard?.getContents(null) }.getOrNull()?.let { read(it, inbox) }
 
@@ -41,6 +41,7 @@ internal object DeskTransfer {
         fun data(flavor: DataFlavor): Any? = runCatching { transfer.getTransferData(flavor) }.getOrNull()
         fun text(mime: String) = flavors.filter { it.isMimeTypeEqual(mime) && it.representationClass == String::class.java }.firstNotNullOfOrNull { data(it) as? String }
         val files = flavors.firstOrNull { it.isFlavorJavaFileListType }?.let { data(it) as? List<*> }.orEmpty().filterIsInstance<File>().filter { it.isFile }
+            .ifEmpty { uriListFiles(text("text/uri-list")) }
         if (files.isNotEmpty()) return Incoming(files.map(Uri::fromFile))
         val urls = flavors.filter { it.representationClass == java.net.URL::class.java }.mapNotNull { (data(it) as? java.net.URL)?.toString() }
         val plain = if (flavors.any { it == DataFlavor.stringFlavor }) data(DataFlavor.stringFlavor) as? String else null
@@ -59,3 +60,8 @@ internal object DeskTransfer {
         return runCatching { if (ImageIO.write(pixels, "png", file)) Uri.fromFile(file) else null }.getOrNull()
     }
 }
+
+internal fun uriListFiles(list: String?): List<File> = list.orEmpty().lineSequence().map { it.trim() }
+    .filter { it.startsWith("file:", ignoreCase = true) }
+    .mapNotNull { runCatching { File(java.net.URI(it)) }.getOrNull() ?: Uri.parse(it).toFile() }
+    .filter { it.isFile }.toList()

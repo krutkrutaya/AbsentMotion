@@ -8,9 +8,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <condition_variable>
-#include <cstring>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -58,6 +60,7 @@ struct Stepper {
     absent::Progress progress() {
         return [this](double done) {
             if (!step || std::this_thread::get_id() != home) return alive.load();
+            if (env->ExceptionCheck()) return false;
             alive = env->CallBooleanMethod(target, step, (jdouble)done) == JNI_TRUE && !env->ExceptionCheck();
             return alive.load();
         };
@@ -95,10 +98,13 @@ uint32_t CodecOf(const std::string& name) {
     if (name == "h264") return absent::fourcc("avc1");
     if (name == "hevc") return absent::fourcc("hvc1");
     if (name == "av1") return absent::fourcc("av01");
-    if (name == "vp9") return absent::fourcc("vp09");
+    if (name == "vp9" || name == "vp9a") return absent::fourcc("vp09");
     if (name == "apv") return absent::fourcc("apv1");
+    if (name == "prores") return absent::fourcc("ap4h");
     return 0;
 }
+
+bool Clear(const std::string& name) { return name == "vp9a" || name == "prores"; }
 
 absent::EncodeSpec SpecOf(const std::string& codec, int width, int height, int fps, int bitrate, int gop) {
     absent::EncodeSpec spec;
@@ -132,22 +138,24 @@ std::unique_ptr<absent::VideoEncoder> OpenNamed(const absent::EncodeSpec& spec) 
 struct Export {
     std::string path;
     std::unique_ptr<absent::VideoEncoder> encoder;
+    std::unique_ptr<absent::AlphaEncoder> clear;
     std::unique_ptr<absent::Writer> writer;
     std::unique_ptr<absent::AacEncoder> aac;
     std::unique_ptr<absent::OpusEncoder> opus;
     FILE* sound = nullptr;
     int videoTrack = -1, audioTrack = -1;
     int fps = 30, rate = 48000, channels = 2, step = 1024;
+    int tick = 1;
     int64_t frames = 0, soundFrames = 0, soundDone = 0, soundPackets = 0, frameBytes = 0;
     bool configured = false, done = false;
+    std::atomic<bool> stopping{false};
     std::string error;
     std::vector<int16_t> pcm, mono;
-    std::vector<uint8_t> pixels;
 
     ~Export() {
         if (sound) fclose(sound);
         writer.reset();
-        if (!done) absent::removeFile(path);
+        if (!done && !path.empty()) absent::removeFile(path);
     }
 
     bool fail(const std::string& text) {
@@ -155,21 +163,32 @@ struct Export {
         return false;
     }
 
-    void drain() {
+    bool drain() {
         absent::Packet packet;
+        if (clear) {
+            while (clear->take(packet)) {
+                if (!writer->writeAlpha(videoTrack, packet.data.data(), packet.data.size(), packet.alpha, packet.pts, packet.dts, packet.duration ? packet.duration : 1, packet.sync))
+                    return fail("writing the video failed");
+                configured = true;
+            }
+            return true;
+        }
         while (encoder->take(packet)) {
             if (!configured) {
                 writer->configure(videoTrack, encoder->configType(), encoder->config());
                 configured = true;
             }
-            writer->write(videoTrack, packet.data.data(), packet.data.size(), packet.pts, packet.dts, packet.duration ? packet.duration : 1, packet.sync);
+            if (!writer->write(videoTrack, packet.data.data(), packet.data.size(), packet.pts, packet.dts, packet.duration ? packet.duration : 1, packet.sync))
+                return fail("writing the video failed");
         }
+        return true;
     }
 
     bool feed(int64_t until, bool last) {
         if (!sound) return true;
-        const absent::AudioSink sink = [this](const uint8_t* data, size_t size) {
-            writer->write(audioTrack, data, size, soundPackets * step, soundPackets * step, (uint32_t)step, true);
+        bool written = true;
+        const absent::AudioSink sink = [this, &written](const uint8_t* data, size_t size) {
+            if (!writer->write(audioTrack, data, size, soundPackets * step, soundPackets * step, (uint32_t)step, true)) written = false;
             ++soundPackets;
         };
         while (soundDone < until) {
@@ -186,23 +205,25 @@ struct Export {
             if (!opus && !aac) {
                 if (!writer->write(audioTrack, reinterpret_cast<const uint8_t*>(samples), got * channels * 2, soundDone, soundDone, (uint32_t)got, true)) return fail("writing the sound failed");
             } else if (!(opus ? opus->encode(samples, got, sink) : aac->encode(samples, got, sink))) return fail("the audio encoder failed");
+            if (!written) return fail("writing the sound failed");
             soundDone += (int64_t)got;
         }
         if (last && (opus || aac) && !(opus ? opus->finish(sink) : aac->finish(sink))) return fail("the audio encoder failed");
+        if (!written) return fail("writing the sound failed");
         return true;
     }
 
     bool frame(const uint8_t* pixels) {
-        if (!encoder->encodeBGRA(pixels, frames, 1, true)) return fail("the video encoder refused a frame");
+        if (stopping.load(std::memory_order_acquire)) return false;
+        if (!(clear ? clear->encodeRGBA(pixels, true, frames * tick, tick) : encoder->encodeBGRA(pixels, frames * tick, tick, true))) return fail("the video encoder refused a frame");
         ++frames;
         if (!feed(std::min(soundFrames, frames * rate / fps), false)) return false;
-        drain();
-        return true;
+        return drain();
     }
 
     bool finish() {
-        if (!encoder->finish()) return fail("the video encoder failed");
-        drain();
+        if (!(clear ? clear->finish() : encoder->finish())) return fail("the video encoder failed");
+        if (!drain()) return false;
         if (frames > 0 && !configured) return fail("the video encoder gave no pictures");
         if (!feed(soundFrames, true)) return false;
         std::string problem;
@@ -221,7 +242,7 @@ struct Sound {
 
     ~Sound() {
         writer.reset();
-        if (!done) absent::removeFile(path);
+        if (!done && !path.empty()) absent::removeFile(path);
     }
 };
 
@@ -233,7 +254,7 @@ struct Sink {
 
     ~Sink() {
         writer.reset();
-        if (!done) absent::removeFile(path);
+        if (!done && !path.empty()) absent::removeFile(path);
     }
 };
 
@@ -384,6 +405,12 @@ JNIEXPORT jboolean JNICALL JNI(divxDecoder)(JNIEnv*, jobject) {
     return JNI_TRUE;
 }
 
+JNIEXPORT void JNICALL JNI(disableSystemEncoder)(JNIEnv*, jobject) {
+#ifdef __linux__
+    setenv("FFAMP_NO_SYSTEM_ENCODER", "1", 1);
+#endif
+}
+
 JNIEXPORT jstring JNICALL JNI(encoders)(JNIEnv* e, jobject) {
     std::string text;
     for (const absent::EncoderInfo& info : absent::encoders()) text += info.name + "\n";
@@ -393,27 +420,53 @@ JNIEXPORT jstring JNICALL JNI(encoders)(JNIEnv* e, jobject) {
 JNIEXPORT jboolean JNICALL JNI(encoderWorks)(JNIEnv* e, jobject, jstring codec, jint width, jint height, jint fps, jint bitrate, jboolean software) {
     absent::EncodeSpec spec = SpecOf(DesktopString(e, codec), width, height, fps, bitrate, fps);
     spec.software = software == JNI_TRUE;
+    const bool clear = Clear(DesktopString(e, codec));
     return spec.codec && Guarded(false, [&] {
+        if (clear) return absent::AlphaEncoder::open(spec) != nullptr;
         if (!OpenNamed(spec)) return false;
         return absent::encoderWorks(spec);
     }) ? JNI_TRUE : JNI_FALSE;
 }
 
+static jlong exportOpened(JNIEnv* e, jstring path, jstring codec, jint width, jint height, jint fps, jint bitrate, jint sound, jint soundBitrate, jint rate, jint channels, jstring pcmPath, jboolean software, bool interpolate);
+
 JNIEXPORT jlong JNICALL JNI(exportOpen)(JNIEnv* e, jobject, jstring path, jstring codec, jint width, jint height, jint fps, jint bitrate, jint sound, jint soundBitrate, jint rate, jint channels, jstring pcmPath, jboolean software) {
+    return exportOpened(e, path, codec, width, height, fps, bitrate, sound, soundBitrate, rate, channels, pcmPath, software, false);
+}
+
+JNIEXPORT jlong JNICALL JNI(exportOpenHw)(JNIEnv* e, jobject, jstring path, jstring codec, jint width, jint height, jint fps, jint bitrate, jint sound, jint soundBitrate, jint rate, jint channels, jstring pcmPath, jboolean software) {
+    return exportOpened(e, path, codec, width, height, fps, bitrate, sound, soundBitrate, rate, channels, pcmPath, software, true);
+}
+
+JNIEXPORT jboolean JNICALL JNI(opticalFlow)(JNIEnv*, jobject) {
+    return absent::opticalFlowAvailable() ? JNI_TRUE : JNI_FALSE;
+}
+
+static jlong exportOpened(JNIEnv* e, jstring path, jstring codec, jint width, jint height, jint fps, jint bitrate, jint sound, jint soundBitrate, jint rate, jint channels, jstring pcmPath, jboolean software, bool interpolate) {
     const std::string file = DesktopString(e, path), name = DesktopString(e, codec), samples = pcmPath ? DesktopString(e, pcmPath) : std::string();
     return Guarded<jlong>(0, [&]() -> jlong {
         auto made = std::make_unique<Export>();
         Export& x = *made;
-        x.path = file;
         x.fps = std::max(fps, 1);
         x.frameBytes = (int64_t)width * height * 4;
         absent::EncodeSpec spec = SpecOf(name, width, height, fps, bitrate, fps);
         spec.bgra = true;
         spec.software = software == JNI_TRUE;
+        spec.interpolate = interpolate;
+        if (interpolate) {
+            spec.fps = x.fps * 2;
+            spec.keyInterval = spec.fps;
+            spec.bitrate = (int)std::min<int64_t>((int64_t)spec.bitrate * 2, INT32_MAX);
+            spec.timescale = uint32_t(x.fps) * 2;
+            x.tick = 2;
+        }
         if (!spec.codec) return 0;
-        x.encoder = OpenNamed(spec);
+        if (Clear(name)) x.clear = absent::AlphaEncoder::open(spec);
+        else x.encoder = OpenNamed(spec);
+        if (!x.encoder && !x.clear) return 0;
         x.writer = absent::Writer::open(file);
-        if (!x.encoder || !x.writer) return 0;
+        if (!x.writer) return 0;
+        x.path = file;
         absent::TrackSpec picture;
         picture.kind = absent::Kind::Video;
         picture.codec = spec.codec;
@@ -421,6 +474,7 @@ JNIEXPORT jlong JNICALL JNI(exportOpen)(JNIEnv* e, jobject, jstring path, jstrin
         picture.width = width;
         picture.height = height;
         picture.color.known = true;
+        picture.alpha = x.clear != nullptr;
         x.videoTrack = x.writer->add(picture);
         if (sound && !samples.empty()) {
             x.rate = rate;
@@ -462,10 +516,11 @@ JNIEXPORT jlong JNICALL JNI(exportOpen)(JNIEnv* e, jobject, jstring path, jstrin
 
 JNIEXPORT jboolean JNICALL JNI(exportFrame)(JNIEnv* e, jobject, jlong h, jbyteArray pixels) {
     Export& x = *reinterpret_cast<Export*>(h);
-    if (e->GetArrayLength(pixels) < x.frameBytes) return JNI_FALSE;
-    x.pixels.resize((size_t)x.frameBytes);
-    e->GetByteArrayRegion(pixels, 0, (jsize)x.frameBytes, reinterpret_cast<jbyte*>(x.pixels.data()));
-    const bool ok = Guarded(false, [&] { return x.frame(x.pixels.data()); });
+    if (x.stopping.load(std::memory_order_acquire) || e->GetArrayLength(pixels) < x.frameBytes) return JNI_FALSE;
+    jbyte* raw = e->GetByteArrayElements(pixels, nullptr);
+    if (!raw) return JNI_FALSE;
+    const bool ok = Guarded(false, [&] { return x.frame(reinterpret_cast<const uint8_t*>(raw)); });
+    e->ReleaseByteArrayElements(pixels, raw, JNI_ABORT);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -476,7 +531,11 @@ JNIEXPORT jstring JNICALL JNI(exportFinish)(JNIEnv* e, jobject, jlong h) {
 
 JNIEXPORT jstring JNICALL JNI(exportProblem)(JNIEnv* e, jobject, jlong h) { return Text(e, reinterpret_cast<Export*>(h)->error); }
 
-JNIEXPORT void JNICALL JNI(exportStop)(JNIEnv*, jobject, jlong h) { reinterpret_cast<Export*>(h)->encoder->stop(); }
+JNIEXPORT void JNICALL JNI(exportStop)(JNIEnv*, jobject, jlong h) {
+    Export& x = *reinterpret_cast<Export*>(h);
+    x.stopping.store(true, std::memory_order_release);
+    if (x.encoder) x.encoder->stop();
+}
 
 JNIEXPORT void JNICALL JNI(exportClose)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<Export*>(h); }
 
@@ -486,10 +545,11 @@ JNIEXPORT jlong JNICALL JNI(soundOpen)(JNIEnv* e, jobject, jstring path, jint fo
         static const absent::AudioFormat formats[] = {absent::AudioFormat::Wav16, absent::AudioFormat::Wav24, absent::AudioFormat::Flac, absent::AudioFormat::Aac, absent::AudioFormat::Opus, absent::AudioFormat::Mp3};
         if (format < 0 || format > 5) return 0;
         auto made = std::make_unique<Sound>();
-        made->path = file;
         made->channels = channels == 1 ? 1 : 2;
         made->writer = absent::AudioFileWriter::open(file, formats[format], rate, made->channels, bitrate);
-        return made->writer ? reinterpret_cast<jlong>(made.release()) : 0;
+        if (!made->writer) return 0;
+        made->path = file;
+        return reinterpret_cast<jlong>(made.release());
     });
 }
 
@@ -698,9 +758,10 @@ JNIEXPORT jlong JNICALL JNI(sinkOpen)(JNIEnv* e, jobject, jstring path, jint wid
         spec.audioLength = audioLength;
         spec.limit = limit;
         auto made = std::make_unique<Sink>();
-        made->path = file;
         made->writer = absent::FrameWriter::open(file, spec);
-        return made->writer ? reinterpret_cast<jlong>(made.release()) : 0;
+        if (!made->writer) return 0;
+        made->path = file;
+        return reinterpret_cast<jlong>(made.release());
     });
 }
 
@@ -723,9 +784,12 @@ JNIEXPORT void JNICALL JNI(sinkClose)(JNIEnv*, jobject, jlong h) { delete reinte
 
 JNIEXPORT jstring JNICALL JNI(speech)(JNIEnv* e, jobject, jstring input, jstring output, jint rate, jdouble speed, jdouble pitch) {
     const std::string in = DesktopString(e, input), out = DesktopString(e, output);
+    FILE* existing = absent::openFile(out, "rb");
+    const bool existed = existing != nullptr;
+    if (existing) fclose(existing);
     std::string error;
     const bool ok = Guarded(false, [&] { return absent::convertSpeech(in, out, rate, speed, pitch, &error); });
-    if (!ok) absent::removeFile(out);
+    if (!ok && !existed) absent::removeFile(out);
     return Told(e, ok, error);
 }
 

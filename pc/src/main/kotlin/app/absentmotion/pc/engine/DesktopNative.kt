@@ -48,6 +48,7 @@ object DesktopNative {
     external fun useSoftware(on: Boolean)
     external fun gpuLost(handle: Long): Boolean
     external fun trim(handle: Long)
+    external fun release(handle: Long)
     external fun exportPriority(low: Boolean)
     external fun lowerThread()
     external fun gpuBytes(handle: Long): Long
@@ -86,11 +87,14 @@ object DesktopNative {
     external fun dropPicture(handle: Long, uri: String)
     external fun setCameraView(handle: Long, on: Boolean)
     external fun setAccurateBlur(handle: Long, on: Boolean)
+    external fun stopPreview()
     external fun propertyNumbers(handle: Long, layerId: Long, effect: Int, name: String, timeMs: Double): FloatArray?
     external fun layerMatrix(handle: Long, id: Long, timeMs: Double): FloatArray?
     external fun layerBounds(handle: Long, id: Long, timeMs: Double): FloatArray?
     external fun modelJoints(handle: Long, id: Long, timeMs: Double): FloatArray?
     external fun layerOutline(handle: Long, id: Long, timeMs: Double): String?
+    external fun textGlyphs(handle: Long, id: Long, timeMs: Double): FloatArray?
+    external fun setTextGlyphs(handle: Long, id: Long, values: FloatArray?): Boolean
     external fun shapeIcon(handle: Long, xml: String, size: Int, color: Int): ByteArray?
     external fun ease(easing: String, u: Float): Float
     external fun fontOpens(data: ByteArray, faces: Int): Boolean
@@ -103,8 +107,10 @@ object DesktopNative {
     external fun ffampVideoClose(video: Long)
     external fun ffampVideoRest(video: Long): Int
     external fun ffampFewerFrames(on: Boolean)
+    external fun ffampFullFrames(on: Boolean)
     external fun blipTimes(text: String, speed: Float, pause: Float, every: Int): FloatArray
     external fun pickFiles(owner: Long, mode: Int, multiple: Boolean, title: String, name: String, filters: Array<String>): Array<String>?
     external fun exportFolder(root: String): String?
     external fun systemMenu(window: Long): Boolean
+    external fun suppressKeyMenu(window: Long): Boolean
 }

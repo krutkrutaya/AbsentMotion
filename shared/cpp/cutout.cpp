@@ -166,6 +166,58 @@ bool lowFuse(const float *image, const float *alpha, int w, int h, float *fore, 
 
 inline bool edge(float a) { return a > .004f && a < .996f; }
 
+bool guidedRefineBand(const uint8_t *rgba, size_t stride, int width, int ya, int n, int c0, int wide, float *al) {
+    constexpr int Radius = 2;
+    constexpr float Eps = 0.04f;
+    const size_t count = static_cast<size_t>(n) * wide;
+    Buffer<float> guide(count), src(count), ii(count), ip(count);
+    Buffer<float> meanI(count), meanP(count), meanII(count), meanIP(count);
+    Buffer<float> a(count), b(count), meanA(count), meanB(count);
+    if (!guide.data || !src.data || !ii.data || !ip.data ||
+        !meanI.data || !meanP.data || !meanII.data || !meanIP.data ||
+        !a.data || !b.data || !meanA.data || !meanB.data) return false;
+    for (int r = 0; r < n; r++) {
+        const uint8_t *px = rgba + static_cast<size_t>(ya + r) * stride;
+        const float *arow = al + static_cast<size_t>(r) * width;
+        for (int dx = 0; dx < wide; dx++) {
+            const uint8_t *p = px + static_cast<size_t>(c0 + dx) * 4;
+            float luma = (0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255.f;
+            float av = arow[c0 + dx];
+            size_t idx = static_cast<size_t>(r) * wide + dx;
+            guide[idx] = luma;
+            src[idx] = av;
+            ii[idx] = luma * luma;
+            ip[idx] = luma * av;
+        }
+    }
+    if (!box(guide.data, meanI.data, n, wide, 1, Radius) ||
+        !box(src.data, meanP.data, n, wide, 1, Radius) ||
+        !box(ii.data, meanII.data, n, wide, 1, Radius) ||
+        !box(ip.data, meanIP.data, n, wide, 1, Radius)) return false;
+    for (size_t i = 0; i < count; i++) {
+        float varI = std::max(0.f, meanII[i] - meanI[i] * meanI[i]);
+        float covIP = meanIP[i] - meanI[i] * meanP[i];
+        float ai = covIP / (varI + Eps);
+        a[i] = ai;
+        b[i] = meanP[i] - ai * meanI[i];
+    }
+    if (!box(a.data, meanA.data, n, wide, 1, Radius) ||
+        !box(b.data, meanB.data, n, wide, 1, Radius)) return false;
+    for (int r = 0; r < n; r++) {
+        float *arow = al + static_cast<size_t>(r) * width;
+        for (int dx = 0; dx < wide; dx++) {
+            int x = c0 + dx;
+            float orig = arow[x];
+            if (!edge(orig)) continue;
+            size_t idx = static_cast<size_t>(r) * wide + dx;
+            float refined = std::clamp(meanA[idx] * guide[idx] + meanB[idx], 0.f, 1.f);
+            float soft = 0.5f * refined + 0.5f * meanP[idx];
+            arow[x] = soft > .999f ? 1.f : soft < .001f ? 0.f : soft;
+        }
+    }
+    return true;
+}
+
 }
 
 Letterbox letterbox(int width, int height, int size) {
@@ -208,11 +260,12 @@ bool netInput(const uint8_t *rgba, size_t stride, int width, int height, int siz
 void clean(float *alpha, int w, int h) {
     const size_t n = static_cast<size_t>(w) * h;
     const int reach = std::max(2, static_cast<int>(std::lround(8.0 * std::max(w, h) / 1024.0)));
+    const int inner = std::max(1, reach / 2);
     const size_t small = std::max<size_t>(16, static_cast<size_t>(n * 0.0003));
-    constexpr float Floor = .04f, Ceil = .12f, Core = .6f, Faint = .3f;
+    constexpr float Ceil = .12f, Core = .6f, Faint = .3f;
     Buffer<int> label(n), queue(n);
-    Buffer<uint8_t> alive(n), near(n), grown(n);
-    if (!label.data || !queue.data || !alive.data || !near.data || !grown.data) return;
+    Buffer<uint8_t> alive(n), dist(n), grown(n);
+    if (!label.data || !queue.data || !alive.data || !dist.data || !grown.data) return;
     std::fill(label.data, label.data + n, -1);
     std::fill(alive.data, alive.data + n, 0);
     int found = 0;
@@ -240,28 +293,37 @@ void clean(float *alpha, int w, int h) {
         for (size_t i = 0; i < tail; i++) alive[queue[i]] = keep ? 1 : 2;
     }
     if (found == 0) return;
-    for (size_t i = 0; i < n; i++) near[i] = alive[i] == 1;
-    for (int pass = 0; pass < 2; pass++) {
-        const bool rows = pass == 0;
-        const int length = rows ? w : h, lines = rows ? h : w;
-        for (int line = 0; line < lines; line++) {
-            for (int i = 0; i < length; i++) {
-                const size_t at = rows ? static_cast<size_t>(line) * w + i : static_cast<size_t>(i) * w + line;
-                uint8_t hit = 0;
-                const int lo = std::max(0, i - reach), hi = std::min(length - 1, i + reach);
-                for (int k = lo; k <= hi && !hit; k++) hit = near[rows ? static_cast<size_t>(line) * w + k : static_cast<size_t>(k) * w + line];
-                grown[at] = hit;
-            }
+    const uint8_t far = static_cast<uint8_t>(std::min(255, reach + 1));
+    for (size_t i = 0; i < n; i++) dist[i] = alive[i] == 1 ? 0 : far;
+    for (int y = 0; y < h; y++) {
+        const size_t row = static_cast<size_t>(y) * w;
+        for (int x = 0; x < w; x++) {
+            uint8_t best = far;
+            const int lo = std::max(0, x - reach), hi = std::min(w - 1, x + reach);
+            for (int k = lo; k <= hi; k++)
+                if (dist[row + k] == 0) best = std::min(best, static_cast<uint8_t>(std::abs(k - x)));
+            grown[row + x] = best;
         }
-        std::copy(grown.data, grown.data + n, near.data);
+    }
+    for (int x = 0; x < w; x++) {
+        for (int y = 0; y < h; y++) {
+            uint8_t best = far;
+            const int lo = std::max(0, y - reach), hi = std::min(h - 1, y + reach);
+            for (int k = lo; k <= hi; k++) {
+                const uint8_t d = grown[static_cast<size_t>(k) * w + x];
+                if (d < far) best = std::min(best, std::max(d, static_cast<uint8_t>(std::abs(k - y))));
+            }
+            dist[static_cast<size_t>(y) * w + x] = best;
+        }
     }
     for (size_t i = 0; i < n; i++) {
         if (alive[i] == 2) {
             alpha[i] = 0;
-        } else if (alpha[i] < Ceil && !near[i]) {
-            if (alpha[i] <= Floor) alpha[i] = 0;
-            else {
-                const float t = (alpha[i] - Floor) / (Ceil - Floor);
+        } else if (alpha[i] < Ceil) {
+            if (dist[i] >= reach) {
+                alpha[i] = 0;
+            } else if (dist[i] > inner) {
+                const float t = static_cast<float>(reach - dist[i]) / static_cast<float>(reach - inner);
                 alpha[i] *= t * t * (3 - 2 * t);
             }
         }
@@ -303,6 +365,7 @@ int refine(uint8_t *rgba, size_t stride, int width, int height, const float *alp
         }
         if (ex1 >= 0) {
             int c0 = std::max(0, ex0 - Fine), c1 = std::min(width - 1, ex1 + Fine), span = ex1 - ex0 + 1, wide = c1 - c0 + 1;
+            if (!guidedRefineBand(rgba, stride, width, ya, n, c0, wide, al.data)) return -2;
             Buffer<float> sums(static_cast<size_t>(Channels) * n * span), prod(static_cast<size_t>(Channels) * wide);
             if (!sums.data || !prod.data) return -2;
             for (int r = 0; r < n; r++) {

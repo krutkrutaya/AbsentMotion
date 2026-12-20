@@ -191,8 +191,10 @@ private fun EditorState.enter(layer: Layer, mode: DrawingMode, created: Boolean)
     selectedId = layer.id
     playing = false
     addOpen = false
+    easingOpen = false
     panel = EditorPanel.Tools
     drawing = mode
+    if (mode is PointMode) keyTarget = KeyTarget(app.absentmotion.model.PathRef, "", "path")
 }
 
 fun EditorState.startFreehand() {
@@ -281,6 +283,8 @@ internal fun EditorState.dropsOnLeave(mode: DrawingMode): Boolean {
 fun EditorState.leaveDrawing() {
     val mode = drawing ?: return
     drawing = null
+    easingOpen = false
+    if (mode is PointMode && keyTarget?.ref == app.absentmotion.model.PathRef) keyTarget = null
     endGesture()
     if (dropsOnLeave(mode)) {
         if (!forgetEdit(mode.added)) edit { it.remove(mode.layerId) }
@@ -303,7 +307,7 @@ fun EditorState.convertToPoints(): Boolean {
     val layer = selected ?: return false
     if (layer.kind != "shape" || layer.shape.isEmpty() && layer.outlineShape == null) return false
     val before = scene
-    edit { s -> s.update(id, sampleMs) { it.asPoints() ?: it } }
+    edit { s -> s.update(id, sampleMs, drawn = true) { it.asPoints() ?: it } }
     return scene.node !== before.node
 }
 
@@ -348,13 +352,13 @@ fun Scene.worldMatrix(id: Long, timeMs: Int): Matrix? {
         val parent = l.node["parent"]?.toLongOrNull()?.takeIf { it != l.id }?.let { layerAt(it, timeMs) }
         if (parent == null || depth >= 16) return c
         val p = effective(parent, depth + 1)
-        val vx = (c[0] + c[2] - p[2]) * p[4]
-        val vy = (c[1] + c[3] - p[3]) * p[5]
+        val vx = c[0] * p[4]
+        val vy = c[1] * p[5]
         val a = Math.toRadians(p[6].toDouble())
         val rx = (vx * cos(a) - vy * sin(a)).toFloat()
         val ry = (vx * sin(a) + vy * cos(a)).toFloat()
-        c[0] = p[0] + rx - c[2] + p[2]
-        c[1] = p[1] + ry - c[3] + p[3]
+        c[0] = p[0] + rx
+        c[1] = p[1] + ry
         c[4] *= p[4]; c[5] *= p[5]; c[6] += p[6]
         return c
     }

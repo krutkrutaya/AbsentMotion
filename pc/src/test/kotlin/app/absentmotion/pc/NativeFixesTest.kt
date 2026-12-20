@@ -175,6 +175,17 @@ class NativeFixesTest {
         compare("""<effect id="absent.flip"><property name="rotX" type="float" value="10" /><property name="rotY" type="float" value="60" /><property name="pivot" type="vec2" value="80,0" /><property name="pivotDepth" type="float" value="0.3" /><property name="shading" type="float" value="0" /><property name="shine" type="float" value="0" /></effect>""", "")
     }
 
+    @Test fun anImportedExtrudeGivesAShapeItsWalls() {
+        fun covered(depth: String): Int {
+            val effect = """<effect id="absent.rasterextrude"><property name="style" type="float" value="1" /><property name="rotX" type="float" value="30" /><property name="rotY" type="float" value="40" /><property name="depth" type="float" value="$depth" /><property name="scale" type="float" value="0.97" /><property name="shading" type="float" value="1" /><property name="shine" type="float" value="0.8" /><property name="ambient" type="float" value="0.1" /><property name="glossiness" type="float" value="30" /><property name="alZ" type="float" value="500" /><property name="alLight" type="vec2" value="75,-75" /><property name="alElev" type="float" value="100" /></effect>"""
+            val pixels = shot("""<scene width="400" height="400" totalTime="999" fps="30" bgcolor="#ff000000"><shape id="1" startTime="0" endTime="999" fillType="color" s=".arrow"><transform><location value="200,200,0" /></transform><fillColor value="#ffe8e8e8" />$effect<property name="start" type="vec2" value="-110,0" /><property name="end" type="vec2" value="110,0" /><property name="headWidth" type="float" value="95" /></shape></scene>""")
+            return pixels.count { (it and 0xffffff) != 0 }
+        }
+        val thin = covered("0.0015")
+        assertTrue(thin > 2000)
+        assertTrue(covered("0.09") > thin * 2)
+    }
+
     private fun shot(xml: String, size: Int = 400, time: Int = 0): IntArray {
         val root = File("..").canonicalFile
         return DesktopEngine(root.resolve("shared/assets"), root).use { engine ->
@@ -269,6 +280,22 @@ class NativeFixesTest {
             assertTrue(DesktopNative.setPixels(handle, "pic", 4, 2, IntArray(8) { 0xffff0000.toInt() }))
             val (w, h) = opaque(DesktopNative.shapeIcon(handle, xml, 32, -1)!!)
             assertTrue("w=$w h=$h", h > w)
+        } finally {
+            DesktopNative.destroy(handle)
+        }
+    }
+
+    @Test fun ellipseAndUnknownCustomShapeWithPathKeepTheirOutline() {
+        val handle = DesktopNative.create()
+        try {
+            DesktopNative.setScene(handle, """<scene width="200" height="200" totalTime="999" fps="30">
+                <shape id="1" startTime="0" endTime="999" fillType="color" s=".ellipse"><property name="size" type="vec2" value="60,30" /></shape>
+                <shape id="2" startTime="0" endTime="999" fillType="color" s=".squiggly"><path d="M 0,-40 L 30,20 L -30,20 Z" /></shape>
+            </scene>""")
+            val ellipse = DesktopNative.layerOutline(handle, 1, 0.0)!!
+            val custom = DesktopNative.layerOutline(handle, 2, 0.0)!!
+            assertTrue(ellipse, ellipse.contains("C"))
+            assertTrue(custom, custom.contains("L") && !custom.contains("100"))
         } finally {
             DesktopNative.destroy(handle)
         }

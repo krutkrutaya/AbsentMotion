@@ -270,6 +270,8 @@ JNIEXPORT void JNICALL JNI_FN(nativeSetCameraView)(JNIEnv*, jclass, jlong engine
     engineOf(engine)->setCameraView(on);
 }
 
+JNIEXPORT void JNICALL JNI_FN(nativeStopPreview)(JNIEnv*, jclass) { am::StopPreview(); }
+
 JNIEXPORT void JNICALL JNI_FN(nativeSetAccurateBlur)(JNIEnv*, jclass, jlong engine, jboolean on) {
     engineOf(engine)->setAccurateBlur(on);
 }
@@ -402,6 +404,30 @@ JNIEXPORT jstring JNICALL JNI_FN(nativeLayerOutline)(JNIEnv* env, jclass, jlong 
     return env->NewStringUTF(svg.c_str());
 }
 
+JNIEXPORT jfloatArray JNICALL JNI_FN(nativeTextGlyphs)(JNIEnv* env, jclass, jlong engine, jlong layerId, jdouble timeMs) {
+    const std::vector<float> boxes = engineOf(engine)->textGlyphs(layerId, timeMs);
+    if (boxes.empty()) return nullptr;
+    jfloatArray out = env->NewFloatArray((jsize)boxes.size());
+    if (!out) {
+        env->ExceptionClear();
+        return nullptr;
+    }
+    env->SetFloatArrayRegion(out, 0, (jsize)boxes.size(), boxes.data());
+    return out;
+}
+
+JNIEXPORT jboolean JNICALL JNI_FN(nativeSetTextGlyphs)(JNIEnv* env, jclass, jlong engine, jlong layerId, jfloatArray values) {
+    std::vector<float> data;
+    if (values) {
+        const jsize n = env->GetArrayLength(values);
+        if (n > 0) {
+            data.resize((size_t)n);
+            env->GetFloatArrayRegion(values, 0, n, data.data());
+        }
+    }
+    return engineOf(engine)->setTextGlyphs(layerId, data) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jlong JNICALL JNI_FN(nativeHitTest)(JNIEnv*, jclass, jlong engine, jfloat x, jfloat y, jdouble timeMs) {
     return engineOf(engine)->hitTest(x, y, timeMs);
 }
@@ -409,7 +435,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeHitTest)(JNIEnv*, jclass, jlong engine, jfl
 JNIEXPORT jbyteArray JNICALL JNI_FN(nativeStill)(JNIEnv* env, jclass, jlong engine, jdouble timeMs, jint width,
                                                  jint height) {
     std::vector<uint8_t> rgba;
-    if (!engineOf(engine)->still(timeMs, width, height, &rgba)) return nullptr;
+    if (!engine || !engineOf(engine)->still(timeMs, width, height, &rgba)) return nullptr;
     jbyteArray out = env->NewByteArray((jsize)rgba.size());
     if (!out) {
         env->ExceptionClear();

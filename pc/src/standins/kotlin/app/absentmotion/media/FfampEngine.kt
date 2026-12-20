@@ -49,11 +49,14 @@ internal object FfampNative {
     external fun framesRead(handle: Long, index: Int, out: ByteArray): Boolean
     external fun framesClose(handle: Long)
     external fun framesSteady(handle: Long, start: Double, fps: Double, length: Double): IntArray
+    external fun disableSystemEncoder()
     external fun encoders(): String
     external fun divxDecoder(): Boolean
     external fun openProblem(path: String): String?
     external fun encoderWorks(codec: String, width: Int, height: Int, fps: Int, bitrate: Int, software: Boolean): Boolean
     external fun exportOpen(path: String, codec: String, width: Int, height: Int, fps: Int, bitrate: Int, sound: Int, soundBitrate: Int, rate: Int, channels: Int, pcm: String?, software: Boolean): Long
+    external fun exportOpenHw(path: String, codec: String, width: Int, height: Int, fps: Int, bitrate: Int, sound: Int, soundBitrate: Int, rate: Int, channels: Int, pcm: String?, software: Boolean): Long
+    external fun opticalFlow(): Boolean
     external fun exportFrame(handle: Long, pixels: ByteArray): Boolean
     external fun exportFinish(handle: Long): String?
     external fun exportProblem(handle: Long): String
@@ -119,7 +122,7 @@ private class UnitOutput(private val unit: Int, private val send: (ByteArray, In
 internal abstract class NativeSink(unit: Int) : MediaSink() {
     protected var handle = 0L
     private var said = ""
-    private var busy = false
+    private var busy = 0
     private var closed = false
     protected abstract fun send(data: ByteArray, count: Int): Boolean
     protected abstract fun end(): String?
@@ -127,11 +130,11 @@ internal abstract class NativeSink(unit: Int) : MediaSink() {
     protected open fun stop() {}
     protected open fun reason(): String = ""
 
-    private fun enter(): Boolean = synchronized(this) { (handle != 0L && !closed).also { busy = it } }
+    private fun enter(): Boolean = synchronized(this) { (handle != 0L && !closed).also { if (it) busy++ } }
 
     private fun leave() = synchronized(this) {
-        busy = false
-        if (closed) release()
+        busy--
+        if (closed && busy == 0) release()
     }
 
     private fun release() {
@@ -148,12 +151,14 @@ internal abstract class NativeSink(unit: Int) : MediaSink() {
         return told == null
     }
 
-    @Synchronized override fun problem(): String = said.ifEmpty { if (handle != 0L && !busy) reason() else "" }.ifEmpty { "the encoder stopped" }
+    override fun problem(): String = synchronized(this) { said.ifEmpty { if (handle != 0L && busy == 0) reason() else "" }.ifEmpty { "the encoder stopped" } }
 
-    @Synchronized override fun close() {
-        if (closed) return
-        closed = true
-        if (busy) stop() else release()
+    override fun close() {
+        synchronized(this) {
+            if (closed) return
+            closed = true
+            if (busy > 0) stop() else release()
+        }
     }
 }
 
@@ -196,13 +201,18 @@ private class CameraSession(input: CameraInput, record: File?, private val onFra
 
     override fun finish(timeoutMs: Long): Boolean {
         stopping = true
-        synchronized(lock) {
+        val active = synchronized(lock) {
             if (handle == 0L) return false
-            val told = FfampNative.cameraFinish(handle)
-            FfampNative.cameraClose(handle)
-            handle = 0L
-            return told == null
+            handle.also { handle = 0L }
         }
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        val worker = kotlin.concurrent.thread(isDaemon = true, name = "am-camera-finish") {
+            val told = FfampNative.cameraFinish(active)
+            FfampNative.cameraClose(active)
+            ok.set(told == null)
+        }
+        worker.join(timeoutMs.coerceAtLeast(1))
+        return !worker.isAlive && ok.get()
     }
 
     override fun stop() {
@@ -284,6 +294,30 @@ private class Frames(file: File, askedWidth: Int, askedHeight: Int, layout: Int,
     }
 }
 
+internal fun syncTimestampsUs(file: File): LongArray {
+    val video = runCatching { DeskProbe.of(file).video }.getOrNull() ?: return LongArray(0)
+    return runCatching {
+        MediaEngine.current.packets(file, video.index).filter { it.sync }.map { Math.round(it.seconds * 1_000_000.0) }.sorted().toLongArray()
+    }.getOrDefault(LongArray(0))
+}
+
+internal fun syncTimeUs(syncs: LongArray, timeUs: Long, option: Int): Long {
+    if (option == 3 || syncs.isEmpty()) return timeUs
+    val before = syncs.lastOrNull { it <= timeUs }
+    val after = syncs.firstOrNull { it >= timeUs }
+    return when (option) {
+        0 -> before ?: after ?: timeUs
+        1 -> after ?: before ?: timeUs
+        2 -> when {
+            before == null -> after ?: timeUs
+            after == null -> before
+            timeUs - before <= after - timeUs -> before
+            else -> after
+        }
+        else -> before ?: after ?: timeUs
+    }
+}
+
 class Stills(file: File, val maxSide: Int) : Closeable {
     private val frames: Frames?
     private val width: Int
@@ -357,7 +391,7 @@ private class FfampVideoSource(file: File, maxSide: Int, maxPixels: Int) : Video
 
     init {
         val probe = DeskProbe.of(file)
-        val video = checkNotNull(probe.video)
+        val video = checkNotNull(probe.video) { AppText.get(R.string.media_error_video_unavailable, "${file.name}: ${AppText.get(R.string.export_verify_no_video)}") }
         val scale = minOf(1.0, maxSide.toDouble() / maxOf(video.width, video.height), kotlin.math.sqrt(maxPixels.toDouble() / (video.width.toDouble() * video.height)))
         val width = maxOf(2, (video.width * scale).toInt() / 2 * 2)
         val height = maxOf(2, (video.height * scale).toInt() / 2 * 2)
@@ -443,9 +477,15 @@ object FfampEngine : MediaEngine {
 
     override fun videoSource(file: File, maxSide: Int, maxPixels: Int): VideoSource = FfampVideoSource(file, maxSide, maxPixels)
 
-    private val listed: Set<String> by lazy { FfampNative.encoders().lines().filter { it.isNotBlank() }.toSet() }
+    private val listed: Set<String> by lazy {
+        if (app.absentmotion.export.EncoderGuard.prepare()) FfampNative.disableSystemEncoder()
+        try { FfampNative.encoders().lines().filter { it.isNotBlank() }.toSet() }
+        finally { app.absentmotion.export.EncoderGuard.finish() }
+    }
 
-    private fun codec(s: ExportSettings) = when (s.codec) { Codec.H264 -> "h264"; Codec.Hevc -> "hevc"; Codec.Av1 -> "av1"; Codec.Vp9 -> "vp9"; Codec.Apv -> "apv" }
+    private fun codec(s: ExportSettings) = when (s.codec) { Codec.H264 -> "h264"; Codec.Hevc -> "hevc"; Codec.Av1 -> "av1"; Codec.Vp9 -> if (s.clear) "vp9a" else "vp9"; Codec.Apv -> "apv"; Codec.ProRes -> "prores" }
+
+    fun opticalFlow(): Boolean = runCatching { FfampNative.opticalFlow() }.getOrDefault(false)
 
     private fun told(problem: String?, fallback: () -> ExportError, alive: () -> Boolean) {
         if (!alive()) throw CancellationException()
@@ -471,7 +511,11 @@ object FfampEngine : MediaEngine {
         val sound = if (pcm == null) 0 else when (s.audio.codec) { AudioCodec.Aac -> 1; AudioCodec.Opus -> 2; AudioCodec.Pcm -> 3 }
         if (sound == 2 && "libopus" !in listed) throw ExportError(txt(R.string.export_support_no_encoder, s.audio.codec.label))
         return object : NativeSink(width * height * 4) {
-            init { handle = FfampNative.exportOpen(result.path, codec(s), width, height, s.fps, videoBitrate(width, height, s), sound, s.audio.bitrateKbps * 1000, s.audio.effectiveRate, s.audio.channels, pcm?.path, software(encoder)) }
+            private val hardware = s.hardwareInterpolation && opticalFlow()
+            init {
+                handle = if (hardware) FfampNative.exportOpenHw(result.path, codec(s), width, height, s.fps, videoBitrate(width, height, s), sound, s.audio.bitrateKbps * 1000, s.audio.effectiveRate, s.audio.channels, pcm?.path, software(encoder))
+                    else FfampNative.exportOpen(result.path, codec(s), width, height, s.fps, videoBitrate(width, height, s), sound, s.audio.bitrateKbps * 1000, s.audio.effectiveRate, s.audio.channels, pcm?.path, software(encoder))
+            }
             override fun send(data: ByteArray, count: Int): Boolean =
                 if (count == 1) FfampNative.exportFrame(handle, data) else (0 until count).all { FfampNative.exportFrame(handle, data.copyOfRange(it * width * height * 4, (it + 1) * width * height * 4)) }
             override fun end(): String? = FfampNative.exportFinish(handle)

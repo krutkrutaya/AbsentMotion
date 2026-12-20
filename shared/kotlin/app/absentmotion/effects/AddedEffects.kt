@@ -31,7 +31,7 @@ internal const val AddedEffectMaxBytes = 512 * 1024
 internal const val AddedEffectStoredBytes = AddedEffectMaxBytes + 16 * 1024
 internal const val AddedEffectCategory = "added"
 internal const val AddedEffectPrefix = "user."
-private const val MaxPackEffects = 20
+private const val MaxPackEffects = 200
 private const val OfficialPackEffects = 500
 private val effectKey = Regex("[a-z0-9-]{1,40}")
 internal val addedEffectKey = Regex("[a-z0-9](?:[a-z0-9]|-(?!-)){0,31}\\.[a-z0-9-]{1,40}")
@@ -251,9 +251,10 @@ internal class AddedEffectStore(private val filesDir: File, private val preferen
 
     val shownEffects: Set<String> get() = preferences?.getStringSet("shown_added_effects", emptySet()).orEmpty().toSet()
     val shownCreators: Set<String> get() = preferences?.getStringSet("shown_added_creators", emptySet()).orEmpty().toSet()
+    val mergedPacks: Set<String> get() = preferences?.getStringSet("merged_added_packs", emptySet()).orEmpty().toSet()
 
-    fun savePlacement(effects: Set<String>, creators: Set<String>) {
-        preferences?.edit()?.putStringSet("shown_added_effects", effects)?.putStringSet("shown_added_creators", creators)?.apply()
+    fun savePlacement(effects: Set<String>, creators: Set<String>, packs: Set<String>) {
+        preferences?.edit()?.putStringSet("shown_added_effects", effects)?.putStringSet("shown_added_creators", creators)?.putStringSet("merged_added_packs", packs)?.apply()
     }
 
     private val directory = File(filesDir, "effects-added")
@@ -266,7 +267,7 @@ internal class AddedEffectStore(private val filesDir: File, private val preferen
             it.extension == "json" && addedEffectKey.matches(it.nameWithoutExtension)
         }.sortedBy { it.name }.mapNotNull { file ->
             runCatching {
-                file.inputStream().use { parseAddedEffect(it.effectBytes(), keepSource = true).definition }
+                file.inputStream().use { parseAddedEffect(it.effectBytes(AddedEffectStoredBytes), keepSource = true).definition }
                     .takeIf { it.key == file.nameWithoutExtension }
                     ?.copy(addedModified = Files.getLastModifiedTime(file.toPath()).to(TimeUnit.NANOSECONDS))
             }.getOrNull()

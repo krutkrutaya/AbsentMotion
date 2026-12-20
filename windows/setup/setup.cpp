@@ -66,6 +66,10 @@ public:
     Handle& operator=(const Handle&) = delete;
     HANDLE Get() const { return h_; }
     bool Valid() const { return h_ && h_ != INVALID_HANDLE_VALUE; }
+    void Close() {
+        if (Valid()) CloseHandle(h_);
+        h_ = INVALID_HANDLE_VALUE;
+    }
 
 private:
     HANDLE h_;
@@ -235,7 +239,9 @@ Payload ReadPayload(const std::wstring& self) {
     p.size = t.size;
     memcpy(p.sha, t.sha256, sizeof p.sha);
     ReadAt(h.Get(), p.base, &p.header, sizeof p.header);
-    if (memcmp(p.header.magic, kMagic, sizeof kMagic) != 0 || p.header.dataOffset > p.size || p.header.dataOffset < sizeof(Header)) Fail(Tr(Id::Damaged));
+    if (memcmp(p.header.magic, kMagic, sizeof kMagic) != 0 || p.header.dataOffset > p.size || p.header.dataOffset < sizeof(Header) ||
+        p.header.dataOffset - sizeof(Header) > (64u << 20))
+        Fail(Tr(Id::Damaged));
     std::vector<uint8_t> table((size_t)(p.header.dataOffset - sizeof(Header)));
     if (!table.empty()) ReadAt(h.Get(), p.base + sizeof(Header), table.data(), (uint32_t)table.size());
     size_t at = 0;
@@ -247,24 +253,29 @@ Payload ReadPayload(const std::wstring& self) {
     std::string v(p.header.versionBytes, '\0');
     if (!v.empty()) take(v.data(), v.size());
     p.version = Widen(v);
+    if ((uint64_t)p.header.files * sizeof(FileEntry) > table.size() || (uint64_t)p.header.chunks * sizeof(ChunkEntry) > table.size()) Fail(Tr(Id::Damaged));
     p.files.resize(p.header.files);
     p.paths.resize(p.header.files);
     for (uint32_t i = 0; i < p.header.files; ++i) {
         take(&p.files[i], sizeof(FileEntry));
         std::wstring s(p.files[i].pathChars, L'\0');
         take(s.data(), s.size() * sizeof(wchar_t));
-        if (s.empty() || s.find(L"..") != std::wstring::npos || s.find(L':') != std::wstring::npos || s[0] == L'\\' || s.find(L'/') != std::wstring::npos)
+        if (s.empty() || s.find(L"..") != std::wstring::npos || s.find(L':') != std::wstring::npos || s[0] == L'\\' || s.find(L'/') != std::wstring::npos ||
+            s.find(L'\0') != std::wstring::npos || s.back() == L'\\')
             Fail(Tr(Id::Damaged));
         p.paths[i] = s;
     }
     p.chunks.resize(p.header.chunks);
     if (!p.chunks.empty()) take(p.chunks.data(), p.chunks.size() * sizeof(ChunkEntry));
     for (const ChunkEntry& c : p.chunks)
-        if (c.file >= p.files.size() || c.raw > kChunk || c.packed > kChunk + kChunk / 2 || c.offset + c.packed > p.size || c.fileOffset + c.raw > p.files[c.file].size)
+        if (c.file >= p.files.size() || c.raw > kChunk || c.packed > kChunk + kChunk / 2 || c.packed > p.size || c.offset > p.size - c.packed ||
+            c.raw > p.files[c.file].size || c.fileOffset > p.files[c.file].size - c.raw || (c.stored && c.packed != c.raw))
             Fail(Tr(Id::Damaged));
+    std::vector<uint32_t> owned(p.files.size());
+    for (const ChunkEntry& c : p.chunks) ++owned[c.file];
     for (uint32_t i = 0; i < p.header.files; ++i) {
         const FileEntry& f = p.files[i];
-        if ((uint64_t)f.firstChunk + f.chunkCount > p.chunks.size()) Fail(Tr(Id::Damaged));
+        if ((uint64_t)f.firstChunk + f.chunkCount > p.chunks.size() || owned[i] != f.chunkCount) Fail(Tr(Id::Damaged));
         for (uint32_t k = f.firstChunk; k < f.firstChunk + f.chunkCount; ++k)
             if (p.chunks[k].file != i) Fail(Tr(Id::Damaged));
     }
@@ -520,7 +531,7 @@ struct Room {
 Room RoomFor(const Payload& p, const std::wstring& root) {
     Room r;
     r.need = p.header.rawTotal + (uint64_t)p.files.size() * 4096 + (64ull << 20);
-    std::wstring at = root;
+    std::wstring at = Parent(root);
     while (!Exists(at) && Parent(at).size() < at.size()) at = Parent(at);
     ULARGE_INTEGER avail{}, total{};
     if (!GetDiskFreeSpaceExW((at + L"\\").c_str(), &avail, &total, nullptr)) return r;
@@ -566,26 +577,51 @@ uint64_t CountFiles(const std::wstring& dir) {
     return n;
 }
 
-void DeleteTree(const std::wstring& dir, const std::function<void()>& tick = {}) {
+void RemoveOwned(const std::wstring& dir);
+
+bool DeleteTree(const std::wstring& dir, const std::function<void()>& tick = {}, const std::set<std::wstring>& keep = {}, const std::wstring& rel = L"") {
+    const DWORD self = GetFileAttributesW(Long(dir).c_str());
+    if (self != INVALID_FILE_ATTRIBUTES && (self & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        if (rel.empty()) RemoveOwned(dir);
+        if (!RemoveDirectoryW(Long(dir).c_str())) {
+            Log(L"could not remove " + dir + L": " + SystemMessage(GetLastError()));
+            return false;
+        }
+        return true;
+    }
+    bool ok = true;
+    bool keptChild = false;
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileExW(Long(Join(dir, L"*")).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (f != INVALID_HANDLE_VALUE) {
         do {
             std::wstring name = fd.cFileName;
             if (name == L"." || name == L"..") continue;
-            std::wstring p = Join(dir, name);
+            std::wstring p = Join(dir, name), sub = rel.empty() ? name : rel + L"\\" + name;
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
-                DeleteTree(p, tick);
+                if (!DeleteTree(p, tick, keep, sub)) ok = false;
+                if (Exists(p)) keptChild = true;
                 continue;
             }
+            if (keep.count(sub)) { keptChild = true; continue; }
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(Long(p).c_str(), FILE_ATTRIBUTE_NORMAL);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryW(Long(p).c_str());
-            else DeleteFileW(Long(p).c_str());
+            const bool gone = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryW(Long(p).c_str()) != 0 : DeleteFileW(Long(p).c_str()) != 0;
+            if (!gone) {
+                Log(L"could not remove " + p + L": " + SystemMessage(GetLastError()));
+                ok = false;
+            }
             if (tick) tick();
         } while (FindNextFileW(f, &fd));
         FindClose(f);
     }
-    RemoveDirectoryW(Long(dir).c_str());
+    if (!RemoveDirectoryW(Long(dir).c_str()) && !keptChild) {
+        const DWORD e = GetLastError();
+        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) {
+            Log(L"could not remove " + dir + L": " + SystemMessage(e));
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 bool MoveRetry(const std::wstring& from, const std::wstring& to, DWORD ms) {
@@ -625,9 +661,28 @@ void FilesUnder(const std::wstring& dir, const std::wstring& rel, std::vector<st
 void WriteList(const std::wstring& root, const Payload& p) {
     std::string text;
     for (const std::wstring& rel : p.paths) text += Narrow(rel) + "\n";
-    Handle h(CreateFileW(Long(Join(root, kListName)).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-    DWORD n = 0;
-    if (!h.Valid() || !WriteFile(h.Get(), text.data(), (DWORD)text.size(), &n, nullptr)) Log(L"could not write the file list: " + SystemMessage(GetLastError()));
+    const std::wstring path = Join(root, kListName);
+    Handle h(CreateFileW(Long(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!h.Valid()) {
+        const DWORD e = GetLastError();
+        Log(L"could not write the file list: " + SystemMessage(e));
+        SetLastError(e);
+        FailLast(L"Could not write the file list");
+    }
+    size_t written = 0;
+    while (written < text.size()) {
+        DWORD n = 0;
+        const DWORD chunk = (DWORD)std::min<size_t>(text.size() - written, 16u << 20);
+        if (!WriteFile(h.Get(), text.data() + written, chunk, &n, nullptr) || n == 0) {
+            const DWORD e = GetLastError();
+            h.Close();
+            DeleteFileW(Long(path).c_str());
+            Log(L"could not write the file list: " + SystemMessage(e));
+            SetLastError(e);
+            FailLast(L"Could not write the file list");
+        }
+        written += n;
+    }
 }
 
 bool ReadList(const std::wstring& root, std::set<std::wstring>& out) {
@@ -664,14 +719,21 @@ std::vector<std::wstring> AddedFiles(const std::wstring& root, const std::set<st
     return added;
 }
 
-int MoveFiles(const std::wstring& from, const std::wstring& to, const std::vector<std::wstring>& files) {
+int MoveFiles(const std::wstring& from, const std::wstring& to, const std::vector<std::wstring>& files, std::set<std::wstring>* unkept = nullptr) {
     int moved = 0;
     for (const std::wstring& rel : files) {
         std::wstring target = Join(to, rel);
-        if (Exists(target)) continue;
+        if (Exists(target)) {
+            Log(L"could not keep " + rel + L": " + target);
+            if (unkept) unkept->insert(rel);
+            continue;
+        }
         for (size_t k = rel.find(L'\\'); k != std::wstring::npos; k = rel.find(L'\\', k + 1)) CreateDirectoryW(Long(Join(to, rel.substr(0, k))).c_str(), nullptr);
-        if (MoveFileExW(Long(Join(from, rel)).c_str(), Long(target).c_str(), 0)) ++moved;
-        else Log(L"could not keep " + rel + L": " + SystemMessage(GetLastError()));
+        if (MoveFileExW(Long(Join(from, rel)).c_str(), Long(target).c_str(), MOVEFILE_COPY_ALLOWED)) ++moved;
+        else {
+            Log(L"could not keep " + rel + L": " + SystemMessage(GetLastError()));
+            if (unkept) unkept->insert(rel);
+        }
     }
     return moved;
 }
@@ -686,9 +748,10 @@ void Recover(const std::wstring& root) {
     }
     std::set<std::wstring> known;
     if (!ReadList(old, known)) ReadList(root, known);
-    int kept = Exists(root) ? MoveFiles(old, root, AddedFiles(old, known)) : 0;
+    std::set<std::wstring> unkept;
+    int kept = Exists(root) ? MoveFiles(old, root, AddedFiles(old, known), &unkept) : 0;
     Log(L"removing the leftover " + old + (kept ? L", kept " + std::to_wstring(kept) + L" files you added" : L""));
-    DeleteTree(old);
+    DeleteTree(old, {}, unkept);
 }
 
 bool SwapFiles(const std::wstring& root, const std::wstring& staging, const std::wstring& old, const Payload& p) {
@@ -846,21 +909,42 @@ void Launch(const std::wstring& folder) {
     CloseHandle(pi.hProcess);
 }
 
-void ResultLine(const std::wstring& path, const std::string& line, bool fresh = false) {
+void ResultLine(const std::wstring& path, const std::string& line, bool fresh = false, bool onlyNew = false) {
     if (path.empty()) return;
     std::string text = line + "\r\n";
+    size_t written = 0;
+    DWORD lastError = 0;
     for (int attempt = 0; attempt < 20; ++attempt) {
-        Handle h(CreateFileW(path.c_str(), fresh ? GENERIC_WRITE : FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                             fresh ? CREATE_ALWAYS : OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+        const DWORD disposition = onlyNew ? CREATE_NEW : (fresh ? CREATE_ALWAYS : OPEN_ALWAYS);
+        Handle h(CreateFileW(path.c_str(), fresh || onlyNew ? GENERIC_WRITE : FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             disposition, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (h.Valid()) {
-            DWORD n = 0;
-            WriteFile(h.Get(), text.data(), (DWORD)text.size(), &n, nullptr);
-            FlushFileBuffers(h.Get());
-            Log(L"result: " + Widen(line));
-            return;
+            bool ok = true;
+            while (written < text.size()) {
+                DWORD n = 0;
+                if (!WriteFile(h.Get(), text.data() + written, (DWORD)(text.size() - written), &n, nullptr) || n == 0) {
+                    lastError = GetLastError();
+                    ok = false;
+                    break;
+                }
+                written += n;
+            }
+            if (ok && !FlushFileBuffers(h.Get())) {
+                lastError = GetLastError();
+                ok = false;
+            }
+            if (ok) {
+                Log(L"result: " + Widen(line));
+                return;
+            }
+            if (onlyNew) { onlyNew = false; fresh = false; }
+        } else {
+            lastError = GetLastError();
+            if (onlyNew && lastError == ERROR_FILE_EXISTS) return;
         }
         Sleep(50);
     }
+    Log(L"could not write result line: " + SystemMessage(lastError));
 }
 
 void WriteResult(const std::wstring& path, const std::string& text) { ResultLine(path, text, true); }
@@ -917,6 +1001,10 @@ DWORD RunAndWait(const std::wstring& exe, std::wstring cmd, DWORD ms) {
     CloseHandle(pi.hThread);
     DWORD code = WAIT_TIMEOUT;
     if (WaitForSingleObject(pi.hProcess, ms) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    else {
+        TerminateProcess(pi.hProcess, WAIT_TIMEOUT);
+        WaitForSingleObject(pi.hProcess, 5000);
+    }
     CloseHandle(pi.hProcess);
     return code;
 }
@@ -964,11 +1052,12 @@ bool RemoveMsi(const std::wstring& code, const std::wstring& root, const std::ws
     std::wstring msiexec = SystemFile(L"msiexec.exe"), log = Join(logDir, L"update-msi-remove.log");
     bool rollback = true;
     for (int attempt = 0;; ++attempt) {
-        std::wstring cmd = Quote(msiexec) + L" /x " + code + L" INSTALLDIR=" + Quote(root + L"\\") + L" MSIRESTARTMANAGERCONTROL=Disable" + (rollback ? L"" : L" DISABLEROLLBACK=1") +
+        std::wstring cmd = Quote(msiexec) + L" /x " + code + L" INSTALLDIR=" + Quote(root) + L" MSIRESTARTMANAGERCONTROL=Disable" + (rollback ? L"" : L" DISABLEROLLBACK=1") +
                            L" /qn /norestart /L*v " + Quote(log);
         DWORD exit = RunAndWait(msiexec, cmd, 900000);
         Log(L"msiexec /x " + code + (rollback ? L"" : L" without rollback") + L" exit " + std::to_wstring(exit));
         if (exit == ERROR_SUCCESS || exit == ERROR_SUCCESS_REBOOT_REQUIRED || exit == ERROR_SUCCESS_REBOOT_INITIATED || exit == ERROR_UNKNOWN_PRODUCT) return true;
+        if (exit == WAIT_TIMEOUT) return false;
         if (exit == ERROR_INSTALL_ALREADY_RUNNING && attempt < 40) {
             Sleep(3000);
             continue;
@@ -1355,7 +1444,7 @@ int SystemLanguage() {
     return 0;
 }
 
-std::wstring LanguageFile() { return Join(Known(FOLDERID_RoamingAppData), L"AbsentMotion\\prefs\\language.properties"); }
+std::wstring LanguageFile() { return Join(Known(FOLDERID_RoamingAppData), std::wstring(AM_DEFAULT_NAME) + L"\\prefs\\language.properties"); }
 
 int AppLanguage() {
     Handle h(CreateFileW(Long(LanguageFile()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
@@ -1498,6 +1587,7 @@ int Install(Options o, Shared& s, const Payload& p) {
         return 2;
     }
     Log(L"start install " + p.version + L" into " + root + L", files " + std::to_wstring(p.files.size()));
+    bool msiRemoved = false;
     for (;;) {
         const bool present = Exists(root);
         s.Show(Working(headline, Tr(Id::Checking)));
@@ -1520,7 +1610,7 @@ int Install(Options o, Shared& s, const Payload& p) {
             w.headline = Tr(Id::Finishing);
             w.detail = L"";
             s.Show(w);
-            bool msiRemoved = false, msiDesktop = false;
+            bool msiDesktop = false;
             int aside = 1;
             if (present && !msi.empty()) {
                 const std::wstring msiLink = Join(Known(FOLDERID_Desktop), std::wstring(L"AbsentMotion.lnk")), target = LinkTarget(msiLink);
@@ -1529,7 +1619,7 @@ int Install(Options o, Shared& s, const Payload& p) {
                 if (aside) {
                     const std::wstring keptLink = msiLink + L".keep";
                     const bool kept = msiDesktop && MoveFileExW(Long(msiLink).c_str(), Long(keptLink).c_str(), MOVEFILE_REPLACE_EXISTING);
-                    msiRemoved = RemoveMsi(msi, root, Parent(g_log));
+                    msiRemoved = RemoveMsi(msi, root, Parent(g_log)) || msiRemoved;
                     if (kept && !MoveFileExW(Long(keptLink).c_str(), Long(msiLink).c_str(), MOVEFILE_REPLACE_EXISTING)) Log(L"could not put the desktop shortcut back: " + SystemMessage(GetLastError()));
                     if (!msiRemoved) HideMsi(msi);
                 }
@@ -1555,10 +1645,11 @@ int Install(Options o, Shared& s, const Payload& p) {
             }
             Log(L"swapped in " + std::to_wstring(GetTickCount64() - t0) + L" ms");
             WriteList(root, p);
-            if (present) {
+            std::set<std::wstring> unkept;
+            if (Exists(old)) {
                 std::set<std::wstring> known;
                 if (!ReadList(old, known)) for (const std::wstring& rel : p.paths) known.insert(Lower(rel));
-                int kept = MoveFiles(old, root, AddedFiles(old, known));
+                int kept = MoveFiles(old, root, AddedFiles(old, known), &unkept);
                 if (kept) Log(L"kept " + std::to_wstring(kept) + L" files you added");
             }
             try {
@@ -1599,7 +1690,7 @@ int Install(Options o, Shared& s, const Payload& p) {
                 s.WaitChoice();
             }
             s.Quit();
-            if (Exists(old)) DeleteTree(old);
+            if (Exists(old)) DeleteTree(old, {}, unkept);
             if (!previous.empty() && CompareStringOrdinal(previous.c_str(), -1, root.c_str(), -1, TRUE) != CSTR_EQUAL && Exists(previous)) RemoveOwned(previous);
             Log(L"done");
             return 0;
@@ -1613,13 +1704,21 @@ int Install(Options o, Shared& s, const Payload& p) {
             if (Exists(staging)) DeleteTree(staging);
             const std::wstring message = e ? SpaceAfterFull(p, root, *e) : L"The installer stopped: " + Widen(x.what());
             const std::wstring title = Say(Id::NotInstalled, {{L"name", name}});
+            if (e && e->code && !o.quiet && AskRetry(o, s, title, message)) continue;
+            if (Exists(Join(root, kAppName)) && (msiRemoved || (!msi.empty() && FindMsi(root).empty()))) {
+                const std::wstring version = InstalledVersion(root);
+                try {
+                    Register(o, version.empty() ? L"unknown" : version, 0);
+                } catch (const Error&) {
+                }
+                MakeLink(LinkPlaces(o)[0], root);
+                Associate(o);
+            }
+            WriteResult(o.result, "fail " + Narrow(message));
             if (e && e->code && !o.quiet) {
-                if (AskRetry(o, s, title, message)) continue;
-                WriteResult(o.result, "fail " + Narrow(message));
                 s.Quit();
                 return 1;
             }
-            WriteResult(o.result, "fail " + Narrow(message));
             return Fault(o, s, title, message);
         }
     }
@@ -1730,10 +1829,11 @@ int Update(const Options& o, Shared& s) {
             }
             Log(L"swapped in " + std::to_wstring(GetTickCount64() - t0) + L" ms");
             WriteList(root, p);
+            std::set<std::wstring> unkept;
             {
                 std::set<std::wstring> known;
                 if (!ReadList(old, known)) for (const std::wstring& rel : p.paths) known.insert(Lower(rel));
-                int kept = MoveFiles(old, root, AddedFiles(old, known));
+                int kept = MoveFiles(old, root, AddedFiles(old, known), &unkept);
                 if (kept) Log(L"kept " + std::to_wstring(kept) + L" files you added");
             }
             Stage(o, "register");
@@ -1756,7 +1856,7 @@ int Update(const Options& o, Shared& s) {
                 Log(L"app window after " + std::to_wstring(GetTickCount64() - t0) + L" ms");
             }
             s.Quit();
-            if (Exists(old)) DeleteTree(old);
+            if (Exists(old)) DeleteTree(old, {}, unkept);
             Log(L"done");
             return 0;
         } catch (const Stop&) {
@@ -1769,7 +1869,11 @@ int Update(const Options& o, Shared& s) {
         }
     } catch (const Stop& f) {
         Log(L"failed: " + Widen(f.reason) + L": " + f.detail);
-        if (moved && !Exists(root) && Exists(old)) MoveRetry(old, root, 20000);
+        bool restored = !moved || Exists(root);
+        if (!restored && Exists(old)) {
+            restored = MoveRetry(old, root, 20000);
+            if (!restored) Log(L"could not restore " + old + L" to " + root + L": " + SystemMessage(GetLastError()));
+        }
         if (Exists(staging)) DeleteTree(staging);
         if (msiRemoved || (!msi.empty() && Exists(Join(root, kAppName)) && FindMsi(root).empty())) {
             try {
@@ -1783,7 +1887,7 @@ int Update(const Options& o, Shared& s) {
         Screen fail;
         fail.look = Look::Failed;
         fail.headline = Tr(Id::UpdateFailed);
-        fail.detail = f.detail + L"\n" + Tr(Id::StillInstalled);
+        fail.detail = f.detail + L"\n" + ((restored && Exists(Join(root, kAppName))) ? Tr(Id::StillInstalled) : (L"Previous version is at " + Ltr(old)));
         fail.closable = false;
         s.Show(fail);
         if (o.launch) {
@@ -1795,7 +1899,8 @@ int Update(const Options& o, Shared& s) {
         return 1;
     } catch (const Cancelled&) {
         Log(L"cancelled");
-        if (moved && !Exists(root) && Exists(old)) MoveRetry(old, root, 20000);
+        if (moved && !Exists(root) && Exists(old) && !MoveRetry(old, root, 20000))
+            Log(L"could not restore " + old + L" to " + root + L": " + SystemMessage(GetLastError()));
         if (Exists(staging)) DeleteTree(staging);
         ResultLine(o.result, "fail the update was cancelled");
         if (o.launch) {
@@ -1864,24 +1969,37 @@ int Uninstall(const Options& o, Shared& s) {
     s.Show(w);
     int kept = 0;
     try {
-        if (Exists(gone)) DeleteTree(gone);
-        if (Exists(root + L".new")) DeleteTree(root + L".new");
-        const std::wstring parked = Park(root);
-        if (Exists(root) && !MoveRetry(root, gone, 10000)) {
-            DWORD e = GetLastError();
-            if (!parked.empty()) MoveFileExW(Long(parked).c_str(), Long(Join(root, kSetupName)).c_str(), 0);
-            Fail(L"Could not remove the app folder: " + SystemMessage(e) + InUse(root));
+        const bool driveRoot = root.size() == 3 && root[1] == L':' && root[2] == L'\\';
+        if (driveRoot) {
+            const std::wstring parked = Park(root);
+            RemoveOwned(root);
+            if (!parked.empty()) DeleteFileW(Long(parked).c_str());
+        } else {
+            if (Exists(gone)) DeleteTree(gone);
+            if (Exists(root + L".new")) DeleteTree(root + L".new");
+            const std::wstring parked = Park(root);
+            if (Exists(root) && !MoveRetry(root, gone, 10000)) {
+                DWORD e = GetLastError();
+                if (!parked.empty()) MoveFileExW(Long(parked).c_str(), Long(Join(root, kSetupName)).c_str(), 0);
+                Fail(L"Could not remove the app folder: " + SystemMessage(e) + InUse(root));
+            }
+            std::set<std::wstring> known;
+            std::vector<std::wstring> added;
+            std::set<std::wstring> unkept;
+            ReadList(gone, known);
+            added = AddedFiles(gone, known);
+            if (!added.empty()) {
+                if (CreateDirectoryW(Long(root).c_str(), nullptr)) {
+                    kept = MoveFiles(gone, root, added, &unkept);
+                    Log(L"kept " + std::to_wstring(kept) + L" files you added in " + root);
+                } else unkept.insert(added.begin(), added.end());
+            }
+            uint64_t total = std::max<uint64_t>(1, CountFiles(gone)), done = 0;
+            s.Progress(0, total);
+            const bool deleted = DeleteTree(gone, [&] { s.Progress(++done, total); }, unkept);
+            if (!deleted || (unkept.empty() && Exists(gone)))
+                Fail(L"Could not remove all files in " + gone);
         }
-        std::set<std::wstring> known;
-        std::vector<std::wstring> added;
-        if (ReadList(gone, known)) added = AddedFiles(gone, known);
-        if (!added.empty() && CreateDirectoryW(Long(root).c_str(), nullptr)) {
-            kept = MoveFiles(gone, root, added);
-            Log(L"kept " + std::to_wstring(kept) + L" files you added in " + root);
-        }
-        uint64_t total = std::max<uint64_t>(1, CountFiles(gone)), done = 0;
-        s.Progress(0, total);
-        DeleteTree(gone, [&] { s.Progress(++done, total); });
         for (const std::wstring& l : LinkPlaces(o))
             if (StartsWithFolder(LinkTarget(l), root)) DeleteFileW(l.c_str());
         RegDeleteTreeW(HKEY_CURRENT_USER, UninstallKey(o).c_str());
@@ -1911,7 +2029,6 @@ int Run(HINSTANCE instance) {
     g_log = o.log.empty() ? Join(TempDir(), L"AbsentMotion-setup.log") : o.log;
     USHORT process = 0, native = 0;
     if (IsWow64Process2(GetCurrentProcess(), &process, &native) && native != IMAGE_FILE_MACHINE_AMD64) Log(L"Windows runs this x64 setup on machine type " + std::to_wstring(native));
-    if (o.mode == Mode::Update) ResultLine(o.result, "started", true);
     Sweep(o.dir);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     Shared s;
@@ -1932,7 +2049,7 @@ int Run(HINSTANCE instance) {
     if (lock.Valid() && WaitForSingleObject(lock.Get(), o.mode == Mode::Install ? 0 : 120000) == WAIT_TIMEOUT) {
         if (o.mode == Mode::Update) {
             Log(L"another update of " + o.dir + L" was still running");
-            ResultLine(o.result, std::string("fail ") + kInUse);
+            ResultLine(o.result, std::string("fail ") + kInUse, false, true);
             CoUninitialize();
             return 1;
         }
@@ -1940,6 +2057,7 @@ int Run(HINSTANCE instance) {
         if (other) SetForegroundWindow(other);
         return 0;
     }
+    if (o.mode == Mode::Update) ResultLine(o.result, "started", true);
     int code = 0;
     std::thread worker([&] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

@@ -24,8 +24,10 @@ class NativeEngine(internal val backend: Backend) : AutoCloseable {
         nativeSetScene(handle, xml.toByteArray(), keepHeld)?.let { throw IllegalArgumentException(it) }
     }
 
+    private val sceneParts = SceneParts()
+
     internal fun setScene(node: app.absentmotion.model.XmlNode, cache: java.io.File?, keepHeld: Boolean = false) {
-        node.smallSceneBytes()?.let { bytes -> nativeSetScene(handle, bytes, keepHeld)?.let { throw IllegalArgumentException(it) }; return }
+        node.smallSceneBytes(parts = sceneParts)?.let { bytes -> nativeSetScene(handle, bytes, keepHeld)?.let { throw IllegalArgumentException(it) }; return }
         node.withSceneFile(cache) { file ->
             nativeSetSceneFile(handle, file.absolutePath.toByteArray(), keepHeld)?.let { throw IllegalArgumentException(it) }
         }
@@ -83,7 +85,10 @@ class NativeEngine(internal val backend: Backend) : AutoCloseable {
 
     fun releaseBuffers() = nativeReleaseBuffers(handle)
 
-    fun trim() = nativeTrim(handle)
+    fun trim() {
+        sceneParts.clear()
+        nativeTrim(handle)
+    }
 
     val displayTiming: Boolean get() = org.json.JSONObject(info).optBoolean("displayTiming")
     val openGl: Boolean get() = org.json.JSONObject(info).optString("backend") == "gl"
@@ -98,6 +103,21 @@ class NativeEngine(internal val backend: Backend) : AutoCloseable {
     fun modelJoints(layerId: Long, timeMs: Double): FloatArray? = nativeModelJoints(handle, layerId, timeMs)
 
     fun layerOutline(layerId: Long, timeMs: Double): String? = nativeLayerOutline(handle, layerId, timeMs)
+
+    fun textGlyphs(layerId: Long, timeMs: Double): FloatArray? = nativeTextGlyphs(handle, layerId, timeMs)
+
+    fun setTextGlyphs(layerId: Long, values: FloatArray?): Boolean = nativeSetTextGlyphs(handle, layerId, values)
+
+    internal fun applyTextPhysics(cache: app.absentmotion.editor.PhysicsTextCache, scene: app.absentmotion.model.Scene, timeMs: Int) {
+        cache.apply(
+            scene,
+            timeMs,
+            layerMatrix = ::layerMatrix,
+            textGlyphs = ::textGlyphs,
+            setTextGlyphs = ::setTextGlyphs,
+            layerOutline = ::layerOutline,
+        )
+    }
 
     fun hitTest(x: Float, y: Float, timeMs: Double): Long = nativeHitTest(handle, x, y, timeMs)
 
@@ -181,6 +201,7 @@ class NativeEngine(internal val backend: Backend) : AutoCloseable {
         ): Int
         @JvmStatic private external fun nativeSetCameraView(engine: Long, on: Boolean)
         @JvmStatic private external fun nativeSetAccurateBlur(engine: Long, on: Boolean)
+        @JvmStatic external fun nativeStopPreview()
         @JvmStatic private external fun nativeRenderFrame(
             engine: Long, target: Long, timeMs: Double, background: Int, presentTimeNs: Long,
         ): Int
@@ -198,6 +219,8 @@ class NativeEngine(internal val backend: Backend) : AutoCloseable {
         @JvmStatic private external fun nativePropertyNumbers(engine: Long, layerId: Long, effect: Int, name: String, timeMs: Double): FloatArray?
         @JvmStatic private external fun nativeLayerMatrix(engine: Long, layerId: Long, timeMs: Double): FloatArray?
         @JvmStatic private external fun nativeLayerOutline(engine: Long, layerId: Long, timeMs: Double): String?
+        @JvmStatic private external fun nativeTextGlyphs(engine: Long, layerId: Long, timeMs: Double): FloatArray?
+        @JvmStatic private external fun nativeSetTextGlyphs(engine: Long, layerId: Long, values: FloatArray?): Boolean
         @JvmStatic private external fun nativeHitTest(engine: Long, x: Float, y: Float, timeMs: Double): Long
         @JvmStatic private external fun nativeStill(engine: Long, timeMs: Double, width: Int, height: Int): ByteArray?
         @JvmStatic private external fun nativePreviewStill(engine: Long, timeMs: Double, width: Int, height: Int, accurateBlur: Boolean): ByteArray?

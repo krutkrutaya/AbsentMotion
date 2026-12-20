@@ -223,6 +223,24 @@ class CommunityTest {
         assertTrue(index.effectPacks(listOf(colour.copy(version = 3))).isEmpty())
     }
 
+    @Test fun overlappingEffectPacksAssignEachUseOnce() {
+        fun entry(id: String) = """{"id":"$id","name":"$id","version":1}"""
+        fun pack(name: String, vararg entries: String) =
+            """{"kind":"effect","name":"$name","file":"effects/$name/pack.abmfx","bytes":20,"sha256":"$shaA","contents":[${entries.joinToString()}]}"""
+        val packs = listOf(
+            pack("a", entry("p.u1"), entry("p.u2")),
+            pack("b", entry("p.u2"), entry("p.u3")),
+        )
+        val index = parseCommunityIndex("""{"format":"absentmotion-community","version":2,"items":[${packs.joinToString()}]}""", 52)
+        val u1 = AddedEffectUse("user.p.u1", "U1", 1, null)
+        val u2 = AddedEffectUse("user.p.u2", "U2", 1, null)
+        val u3 = AddedEffectUse("user.p.u3", "U3", 1, null)
+        val picked = index.effectPacks(listOf(u1, u2, u3))
+        val assigned = picked.values.flatten()
+        assertEquals(3, assigned.size)
+        assertEquals(setOf(u1, u2, u3), assigned.toSet())
+    }
+
     @Test fun packEffectsThatNeedANewerAppAreLeftOutOfTheListAndTheInstall() {
         val index = parseCommunityIndex("""{"format":"absentmotion-community","version":2,"items":[{"kind":"effect","name":"toji-motion","official":true,""" +
             """"file":"effects/toji-motion/toji-motion.abmfx","bytes":20,"sha256":"$shaA","minVersion":61,"contents":[""" +
@@ -624,6 +642,27 @@ class CommunityTest {
         val accent = item("Ängel")
         assertEquals(listOf(accent, a, z), communityMatches(listOf(z, a, accent), sort = CommunitySort.Title, locale = java.util.Locale.ENGLISH))
         assertEquals(listOf(a, z, accent), communityMatches(listOf(z, a, accent), sort = CommunitySort.Title, locale = java.util.Locale.forLanguageTag("sv")))
+    }
+
+    @Test fun corruptPicturesAreRejectedAndCommunityCacheEvictsOldestOverBudget() {
+        assertFalse(validPictureBytes("corrupt".toByteArray()))
+        val truncatedPng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + ByteArray(24)
+        assertFalse(validPictureBytes(truncatedPng))
+        val validPng = truncatedPng + "IEND".toByteArray() + ByteArray(4)
+        assertTrue(validPictureBytes(validPng))
+
+        assertFalse(validThumbnailBytes("tools/demo/logo.svg", "corrupt".toByteArray()))
+        assertFalse(validThumbnailBytes("tools/demo/logo.svg", "<svg><path".toByteArray()))
+        assertTrue(validThumbnailBytes("tools/demo/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".toByteArray()))
+
+        val dir = tmp.newFolder()
+        val oldest = File(dir, "old.png").apply { writeBytes(ByteArray(60)); setLastModified(1_000L) }
+        val middle = File(dir, "mid.png").apply { writeBytes(ByteArray(60)); setLastModified(2_000L) }
+        val newest = File(dir, "new.png").apply { writeBytes(ByteArray(60)); setLastModified(3_000L) }
+        trimCommunityCache(dir, budget = 130L, protect = newest, now = 5_000L)
+        assertFalse(oldest.exists())
+        assertTrue(middle.exists())
+        assertTrue(newest.exists())
     }
 
 }

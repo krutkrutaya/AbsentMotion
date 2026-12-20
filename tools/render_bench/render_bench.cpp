@@ -109,14 +109,28 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "scene: %s\n", error.c_str());
         return 1;
     }
-    const float scale = std::strtof(argv[3], nullptr);
+    char* end = nullptr;
+    const float scale = std::strtof(argv[3], &end);
+    if (!end || *end != '\0' || !std::isfinite(scale) || scale <= 0.0f) {
+        std::fprintf(stderr, "scale: %s\n", argv[3]);
+        return 1;
+    }
     const int runs = std::atoi(argv[4]);
     const std::string out = argv[5];
     std::vector<double> frames;
     for (int i = 6; i < argc; i++) frames.push_back(std::strtod(argv[i], nullptr));
-    const int width = (int)(scene.width * scale + 0.5f), height = (int)(scene.height * scale + 0.5f);
+    const double dw = std::floor((double)scene.width * scale + 0.5), dh = std::floor((double)scene.height * scale + 0.5);
+    if (!std::isfinite(dw) || !std::isfinite(dh) || dw < 1 || dh < 1 || dw > 16384 || dh > 16384) {
+        std::fprintf(stderr, "size: %.0fx%.0f\n", dw, dh);
+        return 1;
+    }
+    const int width = (int)dw, height = (int)dh;
     const SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
     sk_sp<SkSurface> surface = SkSurfaces::Raster(info);
+    if (!surface || info.computeMinByteSize() == 0) {
+        std::fprintf(stderr, "surface: %dx%d\n", width, height);
+        return 1;
+    }
     const sk_sp<SkImage> picture = SyntheticPicture();
     const am::MediaPictures pictures = [&](const std::string&, int64_t) { return picture; };
     am::LayerEffects fx;
@@ -124,8 +138,8 @@ int main(int argc, char** argv) {
     fx.lifted = [&](const am::Layer& l) { return runtime.lifted(l); };
     fx.behind = [&](const am::Layer& l) { return runtime.behind(l); };
     fx.draw = [&](SkCanvas* canvas, const am::Scene& s, const am::Layer& l, double time, const SkRect& area, const SkMatrix& placed,
-                  const std::function<void(SkCanvas*)>& source, const std::function<void(SkCanvas*)>& below) {
-        return runtime.draw(canvas, s, l, time, area, placed, source, below);
+                  const std::function<void(SkCanvas*)>& source, const std::function<void(SkCanvas*)>& below, const std::function<void(SkCanvas*)>& over) {
+        return runtime.draw(canvas, s, l, time, area, placed, source, below, nullptr, nullptr, 0, over);
     };
 #ifdef RENDER_BENCH_STEADY
     fx.steady = [&](const am::Layer& l, float from, float to) { return runtime.steady(l, from, to); };

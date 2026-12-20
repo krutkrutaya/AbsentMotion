@@ -48,6 +48,24 @@ object Backup {
     fun write(root: File, out: OutputStream, includeMedia: Boolean, ai: File? = null, progress: (done: Long, total: Long) -> Unit = { _, _ -> }) =
         writeFiles(root, files(root, includeMedia, ai), out, progress, ai.takeIf { includeMedia })
 
+    private fun isPresetEntry(name: String) = name.startsWith("presets/") || name.startsWith("media/preset-")
+
+    fun presetFiles(root: File): List<Pair<String, File>> =
+        (listOf(File(root, "presets")) + File(root, "media").listFiles { f -> f.isDirectory && f.name.startsWith("preset-") }.orEmpty())
+            .flatMap { base -> base.walkTopDown().filter { it.isFile && it.extension != "tmp" && it.extension != "part" }.toList() }
+            .map { it.relativeTo(root).invariantSeparatorsPath to it }
+
+    fun writePresets(root: File, out: OutputStream) = writeFiles(root, presetFiles(root), out)
+
+    fun isBackup(file: File): Boolean = runCatching { java.util.zip.ZipFile(file).use { it.getEntry(MARKER) != null } }.getOrDefault(false)
+
+    fun restorePresets(store: ProjectStore, root: File, backup: File, access: MediaAccess = MediaAccess.forPhone(root)): Int {
+        fun count() = File(root, "presets").listFiles { f -> f.extension == "xml" }.orEmpty().size
+        val before = count()
+        backup.inputStream().use { restoreFiltered(store, root, it, access, ai = null, onlyPresets = true, progress = {}) }
+        return count() - before
+    }
+
     internal fun writeFiles(root: File, files: List<Pair<String, File>>, out: OutputStream, progress: (done: Long, total: Long) -> Unit = { _, _ -> }, ai: File? = null) {
         val total = files.sumOf { it.second.length() }.coerceAtLeast(1)
         var done = 0L
@@ -75,7 +93,10 @@ object Backup {
         }
     }
 
-    fun restore(store: ProjectStore, root: File, input: InputStream, access: MediaAccess = MediaAccess.forPhone(root), ai: File? = null, progress: (read: Long) -> Unit = {}): Restored {
+    fun restore(store: ProjectStore, root: File, input: InputStream, access: MediaAccess = MediaAccess.forPhone(root), ai: File? = null, progress: (read: Long) -> Unit = {}): Restored =
+        restoreFiltered(store, root, input, access, ai, onlyPresets = false, progress = progress)
+
+    private fun restoreFiltered(store: ProjectStore, root: File, input: InputStream, access: MediaAccess, ai: File?, onlyPresets: Boolean, progress: (read: Long) -> Unit): Restored {
         val projects = File(root, "projects").apply { mkdirs() }
         val renamed = HashMap<String, String>()
         val skipped = HashSet<String>()
@@ -147,13 +168,13 @@ object Backup {
                     changed = true
                 }
             } while (changed)
-            val nodes = unsure.mapValues { (_, text) -> runCatching { Scene.parse(text.readText()).node }.getOrNull() }
-            val open = if (final) HashSet() else nodes.filterValues { node ->
-                node?.values("font")?.any { font -> FontName.parse(font).takeIf { it.source == "imported" }?.family?.let { safeSegment(it) && File(root, "fonts/imported/$it").exists() } == true } == true
+            val refs = unsure.mapValues { (_, text) -> runCatching { text.bufferedReader().use { Scene.parse(it) }.node.let { it.values("font").toSet() to it.values("link").toSet() } }.getOrNull() }
+            val open = if (final) HashSet() else refs.filterValues { ref ->
+                ref?.first?.any { font -> FontName.parse(font).takeIf { it.source == "imported" }?.family?.let { safeSegment(it) && File(root, "fonts/imported/$it").exists() } == true } == true
             }.keys.toHashSet()
             do {
                 val links = open.map(store::linkOf).toSet()
-                val more = nodes.filter { (id, node) -> id !in open && node?.values("link")?.any(links::contains) == true }.keys
+                val more = refs.filter { (id, ref) -> id !in open && ref?.second?.any(links::contains) == true }.keys
                 open += more
             } while (more.isNotEmpty())
             skipped += unsure.keys - open
@@ -271,6 +292,7 @@ object Backup {
                     if (++entries > MAX_ENTRIES) throw ImportFailed(txt(R.string.library_err_too_many_files, MAX_ENTRIES.toString()))
                     val parts = entry.name.replace('\\', '/').split('/')
                     if (entry.isDirectory || !parts.all(::safeSegment)) continue
+                    if (onlyPresets && !isPresetEntry(parts.joinToString("/"))) continue
                     val isScene = parts.size == 2 && parts[0] == "projects" && parts[1].endsWith(".xml")
                     if (isScene) {
                         val id = parts[1].removeSuffix(".xml")

@@ -13,6 +13,11 @@ val appVersion = Properties().apply { rootProject.file("version.properties").inp
 val appAbi = providers.gradleProperty("amAbi").getOrElse("arm64-v8a")
 require(appAbi in setOf("arm64-v8a", "x86_64")) { "amAbi must be arm64-v8a or x86_64, not $appAbi" }
 val toolVerificationOff = providers.gradleProperty("toolVerificationOff").orNull == "true"
+val testCopy = providers.gradleProperty("amTest").orNull == "true"
+val testerBuild = providers.gradleProperty("testerBuild").orNull == "true"
+require(!(testerBuild && testCopy)) { "testerBuild and amTest are separate apps: pick one" }
+val testModels = providers.gradleProperty("amTestModels").orNull?.takeIf { testCopy }
+val testModelAssets = layout.buildDirectory.dir("generated/testModels")
 if (toolVerificationOff && gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) || it.contains("bundle", ignoreCase = true) || it == "build" || it == "assemble" }) {
     throw GradleException("toolVerificationOff is for debug builds only: release builds always check tool signatures")
 }
@@ -32,13 +37,16 @@ android {
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "app.absentmotion"
+        applicationId = if (testCopy) "app.absentmotion.test" else if (testerBuild) "app.absentmotion.tester" else "app.absentmotion"
+        if (testCopy) versionNameSuffix = "-test"
+        manifestPlaceholders["appLabel"] = if (testCopy) "AbsentMotion Test" else if (testerBuild) "AbsentMotion Tester" else "AbsentMotion"
         minSdk = 33
         targetSdk = 37
         versionCode = appVersion.getProperty("versionCode").toInt()
         versionName = appVersion.getProperty("versionName")
         buildConfigField("boolean", "COMPATIBLE", "false")
         buildConfigField("boolean", "TOOL_VERIFY_OFF", "false")
+        buildConfigField("boolean", "TESTER", testerBuild.toString())
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_static") }
         }
@@ -67,10 +75,10 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("boolean", "TOOL_VERIFY_OFF", toolVerificationOff.toString())
+            buildConfigField("boolean", "TOOL_VERIFY_OFF", (toolVerificationOff || testerBuild).toString())
         }
         release {
-            buildConfigField("boolean", "TOOL_VERIFY_OFF", "false")
+            buildConfigField("boolean", "TOOL_VERIFY_OFF", testerBuild.toString())
             signingConfig = signingConfigs.findByName("release")
             vcsInfo.include = false
             isMinifyEnabled = true
@@ -128,6 +136,7 @@ android {
         named("main") {
             kotlin.directories += "../shared/kotlin"
             res.directories += "../shared/res"
+            if (testModels != null) assets.directories += testModelAssets.get().asFile.path
         }
         named("compat") {
             kotlin.directories += "src/foss/kotlin"
@@ -163,7 +172,9 @@ abstract class PackLanguages : DefaultTask() {
         val to = output.get().asFile
         to.deleteRecursively()
         val lighter = slow.orNull?.asFile
-        val languages = from.resolve("help").listFiles().orEmpty().filter { it.isDirectory && it.name !in setOf("assets", "effects") }.map { it.name }.sorted()
+        val helpLanguages = from.resolve("help").listFiles().orEmpty().filter { it.isDirectory && it.name !in setOf("assets", "effects") }.map { it.name }
+        val effectLanguages = from.resolve("effects/i18n").listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.map { it.nameWithoutExtension }
+        val languages = (helpLanguages + effectLanguages).distinct().sorted()
         val packed = languages.map { "help/$it/" } + "effects/i18n/"
         from.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.forEach { file ->
             val path = file.relativeTo(from).invariantSeparatorsPath
@@ -221,6 +232,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation("org.dyn4j:dyn4j:5.0.2")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -236,4 +248,12 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("net.sf.kxml:kxml2:2.3.0")
     testImplementation("org.json:json:20260814")
+}
+
+if (testModels != null) {
+    val copyTestModels = tasks.register<Sync>("copyTestModels") {
+        from(testModels) { include("*.param", "*.bin") }
+        into(testModelAssets.map { it.dir("ai-bundled/mobilesam-1") })
+    }
+    tasks.named("preBuild") { dependsOn(copyTestModels) }
 }

@@ -31,7 +31,7 @@ class DesktopEngine(val assets: File, private val repo: File?, private val bundl
         val keys = JSONArray(effects.resolve("index.json").readText())
         definitions = (0 until keys.length()).mapNotNull { index ->
             val key = keys.getString(index)
-            runCatching { EffectDefinition.parse(JSONObject(effects.resolve("$key.json").readText())) }
+            runCatching { EffectDefinition.parse(JSONObject(effects.resolve("$key.json").readText())) { effects.resolve(it).inputStream() } }
                 .onFailure { loadErrors[key] = it.message ?: "Invalid definition" }.getOrNull()
         }
         definitions.forEach { def ->
@@ -87,13 +87,15 @@ class DesktopEngine(val assets: File, private val repo: File?, private val bundl
             .with("_emoji", emojis.first).with("_emojiFlags", emojis.second)
     }
 
+    fun setAccurateBlur(on: Boolean) = DesktopNative.setAccurateBlur(handle, on)
+
     fun render(time: Int, width: Int, height: Int): BufferedImage {
-        videos.forEach { (uri, source) ->
-            val layer = scene.layers.firstOrNull { it.node["fillVideo"] == uri && time in it.startTime..it.endTime }
-            if (layer != null) {
-                val sourceTime = layer.videoTimeUs(time, scene, timings.getValue(layer.id)).coerceAtLeast(0) / 1000
-                source.frame(sourceTime)?.let { DesktopNative.setFrame(handle, uri, it.width, it.height, it.rgba) }
-            }
+        scene.layers.forEach { layer ->
+            val uri = layer.node["fillVideo"] ?: return@forEach
+            val source = videos[uri] ?: return@forEach
+            if (time !in layer.startTime..layer.endTime) return@forEach
+            val sourceTime = layer.videoTimeUs(time, scene, timings.getValue(layer.id)).coerceAtLeast(0) / 1000
+            source.frame(sourceTime)?.let { DesktopNative.setLayerFrame(handle, uri, layer.id, it.width, it.height, it.rgba) }
         }
         val byteCount = width * height * 4
         val output = buffer?.takeIf { it.capacity() == byteCount } ?: ByteBuffer.allocateDirect(byteCount).also { buffer = it }

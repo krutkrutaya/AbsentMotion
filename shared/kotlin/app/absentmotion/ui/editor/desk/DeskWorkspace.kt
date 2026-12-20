@@ -142,7 +142,9 @@ private fun DeskWorkspaceBody(state: EditorState, onExit: () -> Unit, library: A
     LaunchedEffect(state) { snapshotFlow { state.revealCount }.drop(1).collect { if (spacious) inspectorOpen = true else { soloInspector = true; soloLibrary = false } } }
     val tour = Tutorial.running && state.projectId == state.settings.tutorialProject
     val tourUsesLibrary = tour && state.settings.tutorialStep in listOf("picture", "text", "sound")
-    val modal = settings || state.effectBrowserOpen || state.tutorialAnimation != null || state.presetsOpen || (state.drawing != null && state.drawing !is PointMode) || state.fullColor != null || EmbedRequest.templateId != null
+    val modal = settings || state.exportOpen || state.effectBrowserOpen || state.quickEffectsOpen || state.historyOpen || state.cameraOpen || state.tutorialAnimation != null ||
+        state.presetsOpen || state.toolOpen != 0 || state.userTool != null || state.pointsAsk != null || state.easingHint || state.ungroupAsk ||
+        (state.drawing != null && state.drawing !is PointMode) || state.fullColor != null || state.keypad != null || EmbedRequest.templateId != null
     LaunchedEffect(modal) { if (!modal) focusRequester.requestFocus() }
     val togglePanel: (Boolean) -> Unit = remember {
         { library ->
@@ -163,9 +165,9 @@ private fun DeskWorkspaceBody(state: EditorState, onExit: () -> Unit, library: A
         SideEffect { spacious = both }
         val libraryShown = if (both) libraryOpen else soloLibrary && (!tour || tourUsesLibrary)
         val inspectorShown = if (tour) both || !libraryShown else if (both) inspectorOpen else soloInspector
-        val room = (maxWidth - RailWidth.dp - MeterWidth.dp - 2 * DividerWidth.dp - MinPreview - (if (inspectorShown) 0.dp else InspectorRail.dp)).value
-        val inspectorNow = if (inspectorShown) (if (libraryShown) inspectorWidth.coerceAtMost(room - LibraryMin) else inspectorWidth.coerceAtMost(room)).coerceAtLeast(InspectorMin) else 0f
-        val libraryNow = if (libraryShown) libraryWidth.coerceAtMost(room - inspectorNow).coerceAtLeast(LibraryMin) else 0f
+        val room = (maxWidth - RailWidth.dp - MeterWidth.dp - 2 * DividerWidth.dp - MinPreview - (if (inspectorShown) 0.dp else InspectorRail.dp)).value.coerceAtLeast(0f)
+        val inspectorNow = if (inspectorShown) (if (libraryShown) inspectorWidth.coerceAtMost((room - LibraryMin).coerceAtLeast(0f)) else inspectorWidth.coerceAtMost(room)).coerceIn(minOf(InspectorMin, room), room.coerceAtLeast(0f)) else 0f
+        val libraryNow = if (libraryShown) libraryWidth.coerceAtMost((room - inspectorNow).coerceAtLeast(0f)).coerceIn(minOf(LibraryMin, (room - inspectorNow).coerceAtLeast(0f)), (room - inspectorNow).coerceAtLeast(0f)) else 0f
         val closeLibrary = { if (both) libraryOpen = false else soloLibrary = false }
         val closeInspector = { if (both) inspectorOpen = false else soloInspector = false }
         val timelineHeight = (maxHeight * timelineFraction).coerceIn(180.dp, (maxHeight * .6f).coerceAtLeast(180.dp))
@@ -206,6 +208,7 @@ private fun DeskWorkspaceBody(state: EditorState, onExit: () -> Unit, library: A
         DeskDropGhost { rootOrigin }
         if (settings) DeskProject(state) { settings = false }
         if (state.effectBrowserOpen) DeskDialog(null, onDismiss = { state.effectBrowserOpen = false }) { app.absentmotion.ui.editor.effects.EffectBrowser(state) }
+        if (state.quickEffectsOpen) app.absentmotion.ui.editor.effects.QuickEffectsPalette(state) { state.quickEffectsOpen = false }
         state.tutorialAnimation?.let { id ->
             val close = { state.tutorialAnimation = null }
             DeskDialog(stringResource(R.string.animation_title), width = 740.dp, height = 448.dp, onDismiss = close) {
@@ -215,6 +218,9 @@ private fun DeskWorkspaceBody(state: EditorState, onExit: () -> Unit, library: A
             }
         }
         if (state.toolOpen != 0 || state.userTool != null) DeskDialog(null, onDismiss = { state.toolOpen = 0; state.userTool = null }) { app.absentmotion.ui.editor.EditorTools(state, app.absentmotion.ui.editor.LocalEditorScope.current) }
+        app.absentmotion.ui.editor.UserToolPanel(state)
+        app.absentmotion.ui.editor.SplitHost(state)
+        app.absentmotion.ui.editor.SmoothSlowmoHost(state)
         if (state.presetsOpen) DeskDialog(null, onDismiss = { state.presetsOpen = false }) { PresetScreen(state) }
         if (state.drawing != null && state.drawing !is PointMode) PhoneScreen(Dp.Infinity, onDismiss = { state.stepBack(); focus.clearFocus() }) { DrawingEditor(state) }
         DeskTemplateEmbed(state)
@@ -307,7 +313,7 @@ internal fun RowScope.DeskTopBar(state: EditorState, onExit: () -> Unit, menu: @
     Box(Modifier.tutorialTarget("gear")) { DeskIcon(ChromeIcons.Gear, stringResource(R.string.topbar_project_settings)) { DeskGear.open = true } }
     ShortcutMenuBox(Shortcut.Export) { Hint(deskShortcut(R.string.desk_export, deskKeys("Export", "${DeskMod}E"))) {
         Box(Modifier.padding(start = 8.dp, end = 2.dp).height(32.dp).tutorialTarget("export").tutorialGuard().clip(RoundedCornerShape(8.dp)).background(Am.Accent).clickable { state.playing = false; state.exportOpen = true }.padding(horizontal = 16.dp), Alignment.Center) {
-            Text(stringResource(R.string.desk_export), color = Am.OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(stringResource(if (state.inGroup) R.string.export_group else R.string.desk_export), color = Am.OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     } }
 }
@@ -408,7 +414,7 @@ private fun DeskLayerArea(state: EditorState, modifier: Modifier) {
     Box(modifier.tutorialTarget(if (state.panel == EditorPanel.Tools) "tools" else "panel")) {
         Swap(
             when {
-                state.drawing is PointMode -> "points"
+                state.drawing is PointMode -> "points" to state.easingOpen
                 state.volumeOpen && state.panel == EditorPanel.Tools -> "volume" to state.easingOpen
                 state.panel == EditorPanel.Tools -> "tools"
                 else -> state.panel to state.easingOpen
@@ -419,7 +425,10 @@ private fun DeskLayerArea(state: EditorState, modifier: Modifier) {
                 state.drawing is PointMode -> (state.drawing as? PointMode)?.let { mode ->
                     Column(Modifier.fillMaxSize()) {
                         PointTopBar(state, mode, Modifier.fillMaxWidth().height(40.dp))
-                        Box(Modifier.fillMaxWidth().weight(1f)) { PointPanel(state, mode) }
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
+                            if (state.easingOpen) app.absentmotion.ui.editor.panels.EasingPanel(state, Modifier.fillMaxSize())
+                            else PointPanel(state, mode)
+                        }
                     }
                 }
                 state.volumeOpen && state.panel == EditorPanel.Tools -> key(state.selectedId) { VolumePanel(state, Modifier.fillMaxSize()) }
@@ -435,6 +444,6 @@ private fun DeskLayerArea(state: EditorState, modifier: Modifier) {
 
 internal fun finishDeskDrop(state: EditorState, at: Offset, add: () -> Unit) {
     val frame = DeskDrop.frameAt(at)
-    if (frame != null) { state.frame = frame.coerceAtLeast(0); add() }
+    if (frame != null) { state.frame = frame.coerceAtLeast(0); state.landNext(DeskDrop.slotAt(at), 1); add() }
     else if (DeskPreviewBounds.bounds.contains(at)) add()
 }
