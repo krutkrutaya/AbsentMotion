@@ -6,6 +6,17 @@ All notable changes to AbsentMotion are listed here, newest first. The format fo
 Versions before 2.0.0 were never published or numbered. The entry for 1.0.0 stands for the feature set as it stood on
 2026-10-12.
 
+## [5.8.0]
+
+Draft release notes summarizing the PR series awaiting maintainer review:
+
+### Added
+- Director auto-editor: M0 EDL spec, M1 BPM/shot/score analysis, M2 `director.*` MCP pack, M3 EDL-to-scene assembler, M4 Compose UI wizard (`ru`/`en`).
+- AI cutout quality: luminance-guided edge refinement (`cutout.cpp`), default `CutoutQuality.Best`, overlapping 4K tile planner (`CutoutTiles`), motion-aware video matte smoother (`VideoBackground`), and `ReplaceBackground`.
+- Audio effects tabs, new DSP effects, and `wet=0` reverb fast-path bypass.
+- Extreme-scenes performance pack: `PackedKeyframes`, `SvgPathCache` (128-entry LRU), `TimelineIndex`, and `LayerRasterCache`.
+- MCP server (570 tools, stdio + Streamable HTTP), standalone `absentmotion-mcp.exe` launcher, QA/crash/perf tools, and `discord.*` clips pack.
+
 ## [5.7.0]
 
 I want to make 6.0 a big update. Because of this, there will be 1 single patch for 5.7, with there being a week delay before it reaches the 6.0 update. There will be no 5.8. I hope everyone enjoys this version and reports back any bugs in the <ins>[Discord](https://discord.gg/absentmotion)</ins>, or on the <ins>[Form](https://forms.gle/6bY8KBPMKc2iUypV6)</ins>.
