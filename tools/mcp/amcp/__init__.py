@@ -32,6 +32,7 @@ from . import ci_ops
 from . import stress_ops
 from . import qa_ops
 from . import menu_ops
+from . import quantize_ops
 from . import tools2_ops
 
 __all__ = ["PROTOCOL_VERSION", "REGISTRY", "VERSION", "ToolError", "audit", "jsonable", "root_path", "validate"]

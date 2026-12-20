@@ -2523,6 +2523,11 @@ class NewToolsTest(unittest.TestCase):
             res = call("github.mirror_status")
         self.assertEqual(res["upstream_open"], 0)
 
+    def test_model_quantize(self):
+        res = call("model.quantize", action="probe", name="cutout")
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(res["models"][0]["savings_pct"], 50.0)
+
     def _wav_fixture(self):
         import struct, wave
         p = WORK / "unit_audio.wav"
