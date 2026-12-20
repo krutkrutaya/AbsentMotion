@@ -6,16 +6,20 @@ All notable changes to AbsentMotion are listed here, newest first. The format fo
 Versions before 2.0.0 were never published or numbered. The entry for 1.0.0 stands for the feature set as it stood on
 2026-10-12.
 
-## [5.8.0]
+## [6.0.0]
 
-Draft release notes summarizing the PR series awaiting maintainer review:
+Draft candidate pending maintainer confirmation of the version number and merges of upstream PRs (`#153`, `#174`–`#178`, `#184`–`#187`, `#189`–`#192`).
 
 ### Added
-- Director auto-editor: M0 EDL spec, M1 BPM/shot/score analysis, M2 `director.*` MCP pack, M3 EDL-to-scene assembler, M4 Compose UI wizard (`ru`/`en`).
-- AI cutout quality: luminance-guided edge refinement (`cutout.cpp`), default `CutoutQuality.Best`, overlapping 4K tile planner (`CutoutTiles`), motion-aware video matte smoother (`VideoBackground`), and `ReplaceBackground`.
-- Audio effects tabs, new DSP effects, and `wet=0` reverb fast-path bypass.
-- Extreme-scenes performance pack: `PackedKeyframes`, `SvgPathCache` (128-entry LRU), `TimelineIndex`, and `LayerRasterCache`.
-- MCP server (570 tools, stdio + Streamable HTTP), standalone `absentmotion-mcp.exe` launcher, QA/crash/perf tools, and `discord.*` clips pack.
+- Director auto-editor: EDL spec, BPM/shot/score analysis, EDL-to-scene assembler, Compose wizard (`en`/`ru`), and `director.*` MCP pack.
+- Background cutout: luminance-guided edge refinement (`cutout.cpp`), `CutoutQuality.Best` default, 4K overlapping tile planner (`CutoutTiles`), motion-aware video matte smoother (`VideoBackground`), and `ReplaceBackground`.
+- Audio effects tabs, new DSP effects, and `wet=0` reverb fast-path bypass across 25 locales.
+- Performance: `PackedKeyframes` (`FloatArray`), `SvgPathCache` (128-entry LRU), `TimelineIndex` active-layer culling, and byte-bounded `LayerRasterCache`.
+- Developer tooling: MCP server (570 tools, stdio + Streamable HTTP), standalone `absentmotion-mcp.exe` launcher, QA/crash/perf/stress tools, and `discord.*` clips pack.
+
+### Fixed
+- Listed `android/media/MediaMetadataRetriever.kt` stand-in in `tools/parity.json`.
+- Replaced non-observable `Locale.getDefault()` in `EffectSettings.kt` with `LocalConfiguration.current.locales[0]`.
 
 ## [5.7.0]
 
