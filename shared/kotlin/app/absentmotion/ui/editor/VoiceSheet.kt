@@ -78,10 +78,11 @@ internal fun VoiceSheet(state: EditorState, onClose: () -> Unit) {
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
 
+    val localeName = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].displayName
     val all = voices.orEmpty()
-    val languages = all.map { it.language }.distinct().sortedBy { if (it == Locale.getDefault().displayName) "" else it }
+    val languages = all.map { it.language }.distinct().sortedBy { if (it == localeName) "" else it }
     val voice = all.firstOrNull { it.id == voiceId }
-        ?: all.firstOrNull { it.language == Locale.getDefault().displayName } ?: all.firstOrNull()
+        ?: all.firstOrNull { it.language == localeName } ?: all.firstOrNull()
     val inLanguage = all.filter { it.language == voice?.language }
 
     fun add() {
