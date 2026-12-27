@@ -30,7 +30,7 @@ class Server:
         if method == "initialize":
             result = {
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {"tools": {"listChanged": False}, "resources": {"subscribe": False}, "prompts": {"listChanged": False}},
                 "serverInfo": {"name": "absentmotion-mcp", "version": VERSION},
                 "instructions": "AbsentMotion repository, scene, effects, reference, render, codegen, release and discovery tools. Call capabilities.search or recipe.plan first.",
             }
@@ -40,9 +40,14 @@ class Server:
         if method == "tools/list":
             return self.reply(msg_id, {"tools": [tool.manifest() for tool in REGISTRY.list()]})
         if method == "resources/list":
-            return self.reply(msg_id, {"resources": []})
+            return self.reply(msg_id, {"resources": self.doc_resources()})
+        if method == "resources/read":
+            uri = params.get("uri") or ""
+            return self.reply(msg_id, self.read_doc(uri))
         if method == "prompts/list":
-            return self.reply(msg_id, {"prompts": []})
+            return self.reply(msg_id, {"prompts": self.recipe_prompts()})
+        if method == "prompts/get":
+            return self.reply(msg_id, self.recipe_prompt(params.get("name") or ""))
         if method == "tools/call":
             name = params.get("name")
             arguments = params.get("arguments") or {}
@@ -68,6 +73,55 @@ class Server:
                 payload = {"content": [{"type": "text", "text": f"{type(error).__name__}: {error}"}], "isError": True}
                 return self.reply(msg_id, payload)
         return self.reply(msg_id, None, -32601, f"Method not found: {method}")
+
+    def doc_resources(self):
+        docs = []
+        base = self.root / "docs"
+        if base.is_dir():
+            files = sorted(base.rglob("*.md"))[:40]
+        else:
+            files = []
+        extra = [self.root / "tools" / "mcp" / "README.md", self.root / "CHANGELOG.md", self.root / "docs" / "BUILD.md"]
+        for f in sorted(set(files + [e for e in extra if e.is_file()])):
+            rel_path = f.relative_to(self.root).as_posix()
+            docs.append({"uri": f"absentmotion://docs/{rel_path}", "name": f.name,
+                         "title": rel_path, "mimeType": "text/markdown",
+                         "description": f"AbsentMotion doc: {rel_path}"})
+        return docs
+
+    def read_doc(self, uri):
+        prefix = "absentmotion://docs/"
+        rel_path = uri.removeprefix(prefix)
+        target = (self.root / rel_path).resolve()
+        try:
+            target.relative_to(self.root)
+        except ValueError:
+            return {"contents": [], "isError": True}
+        if not target.is_file():
+            return {"contents": [], "isError": True}
+        text = target.read_text(encoding="utf-8", errors="replace")[:200_000]
+        return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
+
+    def recipe_prompts(self):
+        from .discovery_tools import REGISTRY
+        prompts = []
+        try:
+            listing = REGISTRY.get("recipe.list").handler(self.root, {})
+            for recipe in listing.get("recipes", [])[:12]:
+                prompts.append({"name": f"recipe_{recipe['name']}", "title": recipe.get("title", recipe["name"]),
+                                "description": recipe.get("description", ""),
+                                "arguments": [{"name": "args", "description": f"JSON args for {recipe['name']}: {recipe.get('args', [])}", "required": False}]})
+        except Exception:
+            pass
+        return prompts
+
+    def recipe_prompt(self, name):
+        short = name.removeprefix("recipe_")
+        from .discovery_tools import REGISTRY
+        got = REGISTRY.get("recipe.get").handler(self.root, {"name": short})
+        recipe = got.get("recipe", got)
+        text = f"Run the AbsentMotion recipe '{short}'.\nStages: {', '.join(recipe.get('stages', []))}\nTools: {', '.join(recipe.get('tools', []))}\nArguments: {', '.join(recipe.get('args', []))}\nFill the arguments and execute the stages in order with the listed tools."
+        return {"description": recipe.get("description", short), "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
 
     def reply(self, msg_id, result, code=None, message=None):
         if code is not None:

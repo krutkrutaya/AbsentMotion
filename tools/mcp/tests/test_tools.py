@@ -1099,6 +1099,407 @@ class InstallContractTest(unittest.TestCase):
 class NewToolsTest(unittest.TestCase):
     maxDiff = None
 
+    def test_import_check_media(self):
+        raw_call("import.check_media", {"xml": "build/mcp/test/work/scene_probe.xml", "folders": ["build/mcp/test/work/media"]})
+
+    def test_import_relink_simulate(self):
+        raw_call("import.relink_simulate", {"scenes": ["build/mcp/test/work/scene_probe.xml"], "folders": ["build/mcp/test/work/media"]})
+
+
+
+    def test_ai_rt_cache_clear(self):
+        self._probe("ai.rt_cache_clear", {}, "tolerant")
+
+    def test_ai_rt_cache_key(self):
+        self._probe("ai.rt_cache_key", {}, "tolerant")
+
+    def test_ai_rt_cache_list(self):
+        self._probe("ai.rt_cache_list", {}, "tolerant")
+
+    def test_ai_rt_models_missing(self):
+        self._probe("ai.rt_models_missing", {}, "tolerant")
+
+    def test_ai_rt_verify_all(self):
+        self._probe("ai.rt_verify_all", {}, "tolerant")
+
+    def test_audio_wav_fade(self):
+        self._probe("audio.wav_fade", {}, "tolerant")
+
+    def test_audio_wav_silence_list(self):
+        self._probe("audio.wav_silence_list", {}, "tolerant")
+
+    def test_audio_wav_slice(self):
+        self._probe("audio.wav_slice", {}, "tolerant")
+
+    def test_bench_baseline_save(self):
+        self._probe("bench.baseline_save", {}, "tolerant")
+
+    def test_bench_compare_history(self):
+        self._probe("bench.compare_history", {}, "tolerant")
+
+    def test_codegen_compose_dialog(self):
+        self._probe("codegen.compose_dialog", {}, "tolerant")
+
+    def test_codegen_cpp_header_pair(self):
+        self._probe("codegen.cpp_header_pair", {}, "tolerant")
+
+    def test_codegen_effect_doc_md(self):
+        self._probe("codegen.effect_doc_md", {}, "tolerant")
+
+    def test_codegen_i18n_batch_add(self):
+        self._probe("codegen.i18n_batch_add", {}, "tolerant")
+
+    def test_content_csv_summary_md(self):
+        self._probe("content.csv_summary_md", {}, "tolerant")
+
+    def test_content_markdown_links_check(self):
+        self._probe("content.markdown_links_check", {}, "tolerant")
+
+    def test_content_uuid_bulk(self):
+        self._probe("content.uuid_bulk", {}, "tolerant")
+
+    def test_device_app_install(self):
+        self._probe("device.app_install", {}, "tolerant")
+
+    def test_device_app_start(self):
+        self._probe("device.app_start", {}, "tolerant")
+
+    def test_device_list(self):
+        self._probe("device.list", {}, "tolerant")
+
+    def test_device_logs(self):
+        self._probe("device.logs", {}, "tolerant")
+
+    def test_device_record_screen(self):
+        self._probe("device.record_screen", {}, "tolerant")
+
+    def test_device_screen_capture(self):
+        self._probe("device.screen_capture", {}, "tolerant")
+
+    def test_device_ui_dump_xml(self):
+        self._probe("device.ui_dump_xml", {}, "tolerant")
+
+    def test_device_ui_tap(self):
+        self._probe("device.ui_tap", {}, "tolerant")
+
+    def test_director_styles_list(self):
+        self._probe("director.styles_list", {}, "tolerant")
+
+    def test_director_styles_tune(self):
+        self._probe("director.styles_tune", {}, "tolerant")
+
+    def test_discord_channel_info(self):
+        self._probe("discord.channel_info", {}, "tolerant")
+
+    def test_discord_clips_export_csv(self):
+        self._probe("discord.clips_export_csv", {}, "tolerant")
+
+    def test_effects_iterate(self):
+        self._probe("effects.iterate", {}, "tolerant")
+
+    def test_effects_iterate_sweep(self):
+        self._probe("effects.iterate_sweep", {}, "tolerant")
+
+    def test_effects_watch_snapshot(self):
+        self._probe("effects.watch_snapshot", {}, "tolerant")
+
+    def test_git_co_churn(self):
+        self._probe("git.co_churn", {}, "tolerant")
+
+    def test_git_reflog_stats(self):
+        self._probe("git.reflog_stats", {}, "tolerant")
+
+    def test_git_remote_prune(self):
+        self._probe("git.remote_prune", {}, "tolerant")
+
+    def test_github_auth_status(self):
+        self._probe("github.auth_status", {}, "tolerant")
+
+    def test_github_issue_close(self):
+        self._probe("github.issue_close", {}, "tolerant")
+
+    def test_github_issue_comment(self):
+        self._probe("github.issue_comment", {}, "tolerant")
+
+    def test_github_issue_create(self):
+        self._probe("github.issue_create", {}, "tolerant")
+
+    def test_github_issue_list(self):
+        self._probe("github.issue_list", {}, "tolerant")
+
+    def test_github_issue_view(self):
+        self._probe("github.issue_view", {}, "tolerant")
+
+    def test_github_pr_comment(self):
+        self._probe("github.pr_comment", {}, "tolerant")
+
+    def test_github_pr_list(self):
+        self._probe("github.pr_list", {}, "tolerant")
+
+    def test_github_pr_view(self):
+        self._probe("github.pr_view", {}, "tolerant")
+
+    def test_github_release_download(self):
+        self._probe("github.release_download", {}, "tolerant")
+
+    def test_github_release_list(self):
+        self._probe("github.release_list", {}, "tolerant")
+
+    def test_github_repo_view(self):
+        self._probe("github.repo_view", {}, "tolerant")
+
+    def test_img_collage(self):
+        self._probe("img.collage", {}, "tolerant")
+
+    def test_img_crop_border(self):
+        self._probe("img.crop_border", {}, "tolerant")
+
+    def test_img_exif_read(self):
+        self._probe("img.exif_read", {}, "tolerant")
+
+    def test_img_pad_to(self):
+        self._probe("img.pad_to", {}, "tolerant")
+
+    def test_json_csv_to_jsonl(self):
+        self._probe("json.csv_to_jsonl", {}, "tolerant")
+
+    def test_json_jsonl_merge(self):
+        self._probe("json.jsonl_merge", {}, "tolerant")
+
+    def test_json_jsonl_stats(self):
+        self._probe("json.jsonl_stats", {}, "tolerant")
+
+    def test_json_sort_keys_recursive(self):
+        self._probe("json.sort_keys_recursive", {}, "tolerant")
+
+    def test_live_add_effect(self):
+        self._probe("live.add_effect", {}, "tolerant")
+
+    def test_live_close(self):
+        self._probe("live.close", {}, "tolerant")
+
+    def test_live_diff(self):
+        self._probe("live.diff", {}, "tolerant")
+
+    def test_live_open(self):
+        self._probe("live.open", {}, "tolerant")
+
+    def test_live_redo(self):
+        self._probe("live.redo", {}, "tolerant")
+
+    def test_live_remove_layer(self):
+        self._probe("live.remove_layer", {}, "tolerant")
+
+    def test_live_save(self):
+        self._probe("live.save", {}, "tolerant")
+
+    def test_live_sessions(self):
+        self._probe("live.sessions", {}, "tolerant")
+
+    def test_live_set_layer_attr(self):
+        self._probe("live.set_layer_attr", {}, "tolerant")
+
+    def test_live_set_scene_attr(self):
+        self._probe("live.set_scene_attr", {}, "tolerant")
+
+    def test_live_state(self):
+        self._probe("live.state", {}, "tolerant")
+
+    def test_live_undo(self):
+        self._probe("live.undo", {}, "tolerant")
+
+    def test_locale_apply_suggestions(self):
+        self._probe("locale.apply_suggestions", {}, "tolerant")
+
+    def test_locale_suggest(self):
+        self._probe("locale.suggest", {}, "tolerant")
+
+    def test_media_check(self):
+        self._probe("media.check", {}, "tolerant")
+
+    def test_media_container_scan_dir(self):
+        self._probe("media.container_scan_dir", {}, "tolerant")
+
+    def test_media_probe_image(self):
+        self._probe("media.probe_image", {}, "tolerant")
+
+    def test_media_probe_mp3(self):
+        self._probe("media.probe_mp3", {}, "tolerant")
+
+    def test_media_probe_mp4(self):
+        self._probe("media.probe_mp4", {}, "tolerant")
+
+    def test_media_probe_wav(self):
+        self._probe("media.probe_wav", {}, "tolerant")
+
+    def test_model_quantize_fp16(self):
+        self._probe("model.quantize_fp16", {}, "tolerant")
+
+    def test_model_registry_verify(self):
+        self._probe("model.registry_verify", {}, "tolerant")
+
+    def test_net_discord_cdn_extract(self):
+        self._probe("net.discord_cdn_extract", {}, "tolerant")
+
+    def test_net_get(self):
+        self._probe("net.get", {}, "tolerant")
+
+    def test_net_json_get(self):
+        self._probe("net.json_get", {}, "tolerant")
+
+    def test_net_mega_parse(self):
+        self._probe("net.mega_parse", {}, "tolerant")
+
+    def test_net_status(self):
+        self._probe("net.status", {}, "tolerant")
+
+    def test_net_url_validate(self):
+        self._probe("net.url_validate", {}, "tolerant")
+
+    def test_project_churn_hotspots(self):
+        self._probe("project.churn_hotspots", {}, "tolerant")
+
+    def test_project_complexity_report(self):
+        self._probe("project.complexity_report", {}, "tolerant")
+
+    def test_project_gradle_flavor_matrix(self):
+        self._probe("project.gradle_flavor_matrix", {}, "tolerant")
+
+    def test_project_kotlin_apply_targets(self):
+        self._probe("project.kotlin_apply_targets", {}, "tolerant")
+
+    def test_project_manifest_permissions(self):
+        self._probe("project.manifest_permissions", {}, "tolerant")
+
+    def test_project_public_api(self):
+        self._probe("project.public_api", {}, "tolerant")
+
+    def test_project_resource_duplicates(self):
+        self._probe("project.resource_duplicates", {}, "tolerant")
+
+    def test_project_unused_strings_candidates(self):
+        self._probe("project.unused_strings_candidates", {}, "tolerant")
+
+    def test_qa_checklist_gen(self):
+        self._probe("qa.checklist_gen", {}, "tolerant")
+
+    def test_qa_crash_pattern(self):
+        self._probe("qa.crash_pattern", {}, "tolerant")
+
+    def test_qa_log_summary(self):
+        self._probe("qa.log_summary", {}, "tolerant")
+
+    def test_qa_visual_report(self):
+        self._probe("qa.visual_report", {}, "tolerant")
+
+    def test_release_build_number_alloc(self):
+        self._probe("release.build_number_alloc", {}, "tolerant")
+
+    def test_release_changelog_render_full(self):
+        self._probe("release.changelog_render_full", {}, "tolerant")
+
+    def test_release_signing_check(self):
+        self._probe("release.signing_check", {}, "tolerant")
+
+    def test_release_version_enforce(self):
+        self._probe("release.version_enforce", {}, "tolerant")
+
+    def test_release_whatsnew_render(self):
+        self._probe("release.whatsnew_render", {}, "tolerant")
+
+    def test_render_compare_grid(self):
+        self._probe("render.compare_grid", {}, "tolerant")
+
+    def test_render_progress_donut(self):
+        self._probe("render.progress_donut", {}, "tolerant")
+
+    def test_render_social_card(self):
+        self._probe("render.social_card", {}, "tolerant")
+
+    def test_render_storyboard_sheet(self):
+        self._probe("render.storyboard_sheet", {}, "tolerant")
+
+    def test_render_watermark_batch(self):
+        self._probe("render.watermark_batch", {}, "tolerant")
+
+    def test_repo_checkpoint(self):
+        self._probe("repo.checkpoint", {}, "tolerant")
+
+    def test_repo_checkpoint_list(self):
+        self._probe("repo.checkpoint_list", {}, "tolerant")
+
+    def test_repo_checkpoint_restore(self):
+        self._probe("repo.checkpoint_restore", {}, "tolerant")
+
+    def test_runtime_check_update(self):
+        self._probe("runtime.check_update", {}, "tolerant")
+
+    def test_runtime_tasks(self):
+        self._probe("runtime.tasks", {}, "tolerant")
+
+    def test_scene_cleanup_unused_media(self):
+        self._probe("scene.cleanup_unused_media", {}, "tolerant")
+
+    def test_scene_deep_stats(self):
+        self._probe("scene.deep_stats", {}, "tolerant")
+
+    def test_scene_effects_matrix(self):
+        self._probe("scene.effects_matrix", {}, "tolerant")
+
+    def test_scene_export_edl(self):
+        self._probe("scene.export_edl", {}, "tolerant")
+
+    def test_scene_merge_two(self):
+        self._probe("scene.merge_two", {}, "tolerant")
+
+    def test_scene_range_trim_all(self):
+        self._probe("scene.range_trim_all", {}, "tolerant")
+
+    def test_scene_replace_media_everywhere(self):
+        self._probe("scene.replace_media_everywhere", {}, "tolerant")
+
+    def test_scene_scale_timings(self):
+        self._probe("scene.scale_timings", {}, "tolerant")
+
+    def test_scene_split_by_layers(self):
+        self._probe("scene.split_by_layers", {}, "tolerant")
+
+    def test_scene_time_offset_all(self):
+        self._probe("scene.time_offset_all", {}, "tolerant")
+
+    def test_scene_validate_strict(self):
+        self._probe("scene.validate_strict", {}, "tolerant")
+
+    def test_security_scan(self):
+        self._probe("security.scan", {}, "tolerant")
+
+    def test_security_scan_diff(self):
+        self._probe("security.scan_diff", {}, "tolerant")
+
+    def test_srt_retime(self):
+        self._probe("srt.retime", {}, "tolerant")
+
+    def test_srt_split_long_lines(self):
+        self._probe("srt.split_long_lines", {}, "tolerant")
+
+    def test_srt_validate_full(self):
+        self._probe("srt.validate_full", {}, "tolerant")
+
+    def test_store_screenshot_set(self):
+        self._probe("store.screenshot_set", {}, "tolerant")
+
+    def test_xml_diff_tags(self):
+        self._probe("xml.diff_tags", {}, "tolerant")
+
+    def test_xml_format(self):
+        self._probe("xml.format", {}, "tolerant")
+
+    def test_xml_stats(self):
+        self._probe("xml.stats", {}, "tolerant")
+
+    def test_xml_xpath_lite(self):
+        self._probe("xml.xpath_lite", {}, "tolerant")
+
     def _probe(self, tool, args, expect):
         if expect == "tolerant":
             try:
@@ -1115,6 +1516,13 @@ class NewToolsTest(unittest.TestCase):
 
     def setUp(self):
         WORK.mkdir(parents=True, exist_ok=True)
+        media_dir = WORK / "media" / "asset"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        (media_dir / "shot.mp4").write_bytes(b"x" * 2048)
+        (WORK / "media" / "shot.mp4").write_bytes(b"y" * 2048)
+        (WORK / "scene_probe.xml").write_text(
+            '<scene width="100" height="100"><media uri="/storage/emulated/0/media/asset/shot.mp4" size="2048"/>'
+            '<media uri="/storage/emulated/0/media/nowhere.png" size="2048"/></scene>', encoding="utf-8")
         make_image("build/mcp/test/work/img_probe.png")
         doc = ROOT / "build/mcp/test/work/doc_probe.md"
         doc.write_text("# Title\n\nbody line\n\nsecond line\n", encoding="utf-8")
