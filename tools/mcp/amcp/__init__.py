@@ -25,6 +25,7 @@ from . import project_ops
 from . import repo_extra
 from . import misc_ops
 from . import extra_ops
+from . import import_media_ops
 from . import benchmark_ops
 from . import discord_ops
 from . import ai_runtime_ops
@@ -36,3 +37,11 @@ from . import menu_ops
 from . import tools2_ops
 
 __all__ = ["PROTOCOL_VERSION", "REGISTRY", "VERSION", "ToolError", "audit", "jsonable", "root_path", "validate"]
+from . import live_ops
+from . import github_ops
+from . import media_probe
+from . import ops_extra
+from . import ops_more1
+from . import ops_more2
+from . import ops_more3
+from . import ops_more4
