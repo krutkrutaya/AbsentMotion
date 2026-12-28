@@ -211,6 +211,20 @@ def scene_set_visibility(root, args):
     return {"changed": _save(root, args["path"], tree), "attrs": {k: v for k, v in layer.attrib.items() if k in ("hidden", "locked", "solo")}}
 
 
+@REGISTRY.register("scene.toggle_visibility", "scene", "Flip a layer's hidden flag (visible becomes hidden and back).",
+                   properties={"path": s_string("Scene file"), "layer": s_string("Layer id")},
+                   required=["path", "layer"], idempotent=False, tags=["scene", "layer"])
+def scene_toggle_visibility(root, args):
+    tree = _load(root, args["path"])
+    layer = find_layer(tree.getroot(), args["layer"])
+    hidden = layer.get("hidden") == "true"
+    if hidden:
+        layer.attrib.pop("hidden", None)
+    else:
+        layer.set("hidden", "true")
+    return {"changed": _save(root, args["path"], tree), "layer": layer.get("id"), "hidden": not hidden, "visible": hidden}
+
+
 @REGISTRY.register("scene.set_parent", "scene", "Attach a layer to a parent layer id.",
                    properties={"path": s_string("Scene file"), "layer": s_string("Child layer id"), "parent": s_string("Parent layer id")},
                    required=["path", "layer", "parent"], idempotent=False, tags=["scene"])

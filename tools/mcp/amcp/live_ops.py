@@ -29,7 +29,7 @@ def _require_layer(session, layer_id):
 def live_open(root, args):
     path = resolve(root, args["path"], must_exist=True, allow_dir=False)
     sid = args.get("session") or uuid.uuid4().hex[:10]
-    SESSIONS[sid] = {"id": sid, "path": path, "root": parse_scene(path), "stack": [], "redo": [], "opened": time.time()}
+    SESSIONS[sid] = {"id": sid, "path": path, "root": parse_scene(path).getroot(), "stack": [], "redo": [], "opened": time.time()}
     return {"session": sid, "path": rel(root, path), "layers": len(scene_layers(SESSIONS[sid]["root"]))}
 
 
@@ -142,7 +142,7 @@ def live_redo(root, args):
                    properties={"session": s_string("Session id")}, required=["session"], read_only=True, tags=["live"])
 def live_diff(root, args):
     session = _session(args["session"])
-    on_disk = parse_scene(session["path"])
+    on_disk = parse_scene(session["path"]).getroot()
     import difflib
     a = serialize(on_disk).splitlines()
     b = serialize(session["root"]).splitlines()
@@ -162,6 +162,24 @@ def live_save(root, args):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     return {"saved": target.as_posix(), "changed": changed, "bytes": len(text.encode("utf-8"))}
+
+
+@REGISTRY.register("live.set_layer_visible", "live", "Show or hide a layer in a live session; omit visible to flip the current state.",
+                   properties={"session": s_string("Session id"), "layer": s_string("Layer id"),
+                               "visible": s_bool("True shows the layer, false hides it", default=None)},
+                   required=["session", "layer"], idempotent=False, tags=["live", "scene", "layer"])
+def live_set_layer_visible(root, args):
+    session = _session(args["session"])
+    layer = _require_layer(session, args["layer"])
+    session["stack"].append(("attr", layer.get("id"), copy.deepcopy(layer.attrib), copy.deepcopy(session["root"])))
+    session["redo"].clear()
+    visible = args.get("visible")
+    hidden = visible is False or (visible is None and layer.get("hidden") != "true")
+    if hidden:
+        layer.set("hidden", "true")
+    else:
+        layer.attrib.pop("hidden", None)
+    return {"layer": layer.get("id"), "hidden": hidden, "visible": not hidden, "undo_depth": len(session["stack"])}
 
 
 @REGISTRY.register("live.close", "live", "Close a live session (unsaved changes are lost unless saved first).",

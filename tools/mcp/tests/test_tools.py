@@ -1500,6 +1500,3463 @@ class NewToolsTest(unittest.TestCase):
     def test_xml_xpath_lite(self):
         self._probe("xml.xpath_lite", {}, "tolerant")
 
+    def test_export_frame_native(self):
+        self._probe("export.frame_native", {}, "tolerant")
+
+    def test_export_video_native(self):
+        self._probe("export.video_native", {}, "tolerant")
+
+    def test_export_video_frame(self):
+        self._probe("export.video_frame", {}, "tolerant")
+
+    def test_export_scene_frames(self):
+        self._probe("export.scene_frames", {}, "tolerant")
+
+    def test_export_scene_video(self):
+        self._probe("export.scene_video", {}, "tolerant")
+
+    def test_scene_toggle_visibility(self):
+        self._probe("scene.toggle_visibility", {}, "tolerant")
+
+    def test_live_set_layer_visible(self):
+        self._probe("live.set_layer_visible", {}, "tolerant")
+
+    def test_matrix_preset_tools_probe(self):
+        prefixes = ("fx.apply_", "fx.soft_", "fx.strong_", "grade.", "img.", "batch.", "text.add_",
+                    "export.preset_", "export.frames_preset_", "anim.", "media.video_", "qa.check_",
+                    "template.", "convert.image_")
+        for name in sorted(REGISTRY.tools):
+            if name.startswith(prefixes):
+                self._probe(name, {}, "tolerant")
+
+    def test_render_respects_hidden_groups_and_opacity(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        scene_file = WORK / "visual_probe.xml"
+        scene_file.write_text(
+            '<scene width="200" height="200" fps="30" totalTime="1000" bgcolor="#ff000000">'
+            '<shape id="1" startTime="0" endTime="1000" fillType="color" s=".rect">'
+            '<transform><location value="50,50,0"/></transform>'
+            '<fillColor value="#ffff0000"/><property name="size" value="50,50"/></shape>'
+            '<shape id="2" hidden="true" startTime="0" endTime="1000" fillType="color" s=".rect">'
+            '<transform><location value="150,50,0"/></transform>'
+            '<fillColor value="#ff0000ff"/><property name="size" value="50,50"/></shape>'
+            '<embedScene id="3" startTime="0" endTime="1000">'
+            '<transform><location value="50,150,0"/></transform>'
+            '<scene width="100" height="100" bgcolor="#00000000">'
+            '<shape id="4" startTime="0" endTime="1000" fillType="color" s=".rect">'
+            '<transform><location value="25,25,0"/></transform>'
+            '<fillColor value="#ff00ff00"/><property name="size" value="30,30"/></shape>'
+            '</scene></embedScene>'
+            '<shape id="5" startTime="0" endTime="1000" fillType="color" s=".rect">'
+            '<transform><location value="150,150,0"/><opacity value="0.5"/></transform>'
+            '<fillColor value="#ffffffff"/><property name="size" value="40,40"/></shape>'
+            '</scene>', encoding="utf-8")
+        rel_scene = scene_file.relative_to(ROOT).as_posix()
+        rel_out = (WORK / "visual_probe.png").relative_to(ROOT).as_posix()
+        call("render.scene_frame", path=rel_scene, out=rel_out, time_ms=0, max_side=200)
+        from PIL import Image
+        image = Image.open(ROOT / rel_out).convert("RGB")
+        self.assertEqual(image.getpixel((50, 50)), (255, 0, 0))
+        self.assertEqual(image.getpixel((150, 50)), (0, 0, 0))
+        self.assertEqual(image.getpixel((25, 125)), (0, 255, 0))
+        self.assertEqual(image.getpixel((150, 150)), (127, 127, 127))
+
+    def test_scene_toggle_visibility_roundtrip(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        scene_file = WORK / "toggle_probe.xml"
+        scene_file.write_text(
+            '<scene width="100" height="100" fps="30" totalTime="1000" bgcolor="#ff000000">'
+            '<shape id="1" startTime="0" endTime="1000" fillType="color" s=".rect">'
+            '<transform><location value="50,50,0"/></transform>'
+            '<fillColor value="#ffff0000"/></shape></scene>', encoding="utf-8")
+        rel_scene = scene_file.relative_to(ROOT).as_posix()
+        first = call("scene.toggle_visibility", path=rel_scene, layer="1")
+        self.assertTrue(first["hidden"])
+        self.assertIn('hidden="true"', scene_file.read_text(encoding="utf-8"))
+        second = call("scene.toggle_visibility", path=rel_scene, layer="1")
+        self.assertFalse(second["hidden"])
+        self.assertNotIn('hidden="true"', scene_file.read_text(encoding="utf-8"))
+
+    def test_live_set_layer_visible_flow(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        scene_file = WORK / "live_vis_probe.xml"
+        scene_file.write_text(
+            '<scene width="100" height="100" fps="30" totalTime="1000" bgcolor="#ff000000">'
+            '<shape id="1" startTime="0" endTime="1000" fillType="color" s=".rect">'
+            '<transform><location value="50,50,0"/></transform>'
+            '<fillColor value="#ffff0000"/></shape></scene>', encoding="utf-8")
+        rel_scene = scene_file.relative_to(ROOT).as_posix()
+        opened = call("live.open", path=rel_scene)
+        sid = opened["session"]
+        hidden = call("live.set_layer_visible", session=sid, layer="1")
+        self.assertTrue(hidden["hidden"])
+        shown = call("live.set_layer_visible", session=sid, layer="1", visible=True)
+        self.assertFalse(shown["hidden"])
+        call("live.close", session=sid, force=True)
+
+    def test_anim_blink_opacity_1000ms(self):
+        self._probe("anim.blink_opacity_1000ms", {}, "tolerant")
+
+    def test_anim_blink_opacity_2000ms(self):
+        self._probe("anim.blink_opacity_2000ms", {}, "tolerant")
+
+    def test_anim_blink_opacity_500ms(self):
+        self._probe("anim.blink_opacity_500ms", {}, "tolerant")
+
+    def test_anim_fade_in_1000ms(self):
+        self._probe("anim.fade_in_1000ms", {}, "tolerant")
+
+    def test_anim_fade_in_2000ms(self):
+        self._probe("anim.fade_in_2000ms", {}, "tolerant")
+
+    def test_anim_fade_in_500ms(self):
+        self._probe("anim.fade_in_500ms", {}, "tolerant")
+
+    def test_anim_fade_out_1000ms(self):
+        self._probe("anim.fade_out_1000ms", {}, "tolerant")
+
+    def test_anim_fade_out_2000ms(self):
+        self._probe("anim.fade_out_2000ms", {}, "tolerant")
+
+    def test_anim_fade_out_500ms(self):
+        self._probe("anim.fade_out_500ms", {}, "tolerant")
+
+    def test_anim_pulse_opacity_1000ms(self):
+        self._probe("anim.pulse_opacity_1000ms", {}, "tolerant")
+
+    def test_anim_pulse_opacity_2000ms(self):
+        self._probe("anim.pulse_opacity_2000ms", {}, "tolerant")
+
+    def test_anim_pulse_opacity_500ms(self):
+        self._probe("anim.pulse_opacity_500ms", {}, "tolerant")
+
+    def test_anim_spin_ccw_1000ms(self):
+        self._probe("anim.spin_ccw_1000ms", {}, "tolerant")
+
+    def test_anim_spin_ccw_2000ms(self):
+        self._probe("anim.spin_ccw_2000ms", {}, "tolerant")
+
+    def test_anim_spin_ccw_500ms(self):
+        self._probe("anim.spin_ccw_500ms", {}, "tolerant")
+
+    def test_anim_spin_cw_1000ms(self):
+        self._probe("anim.spin_cw_1000ms", {}, "tolerant")
+
+    def test_anim_spin_cw_2000ms(self):
+        self._probe("anim.spin_cw_2000ms", {}, "tolerant")
+
+    def test_anim_spin_cw_500ms(self):
+        self._probe("anim.spin_cw_500ms", {}, "tolerant")
+
+    def test_anim_sway_1000ms(self):
+        self._probe("anim.sway_1000ms", {}, "tolerant")
+
+    def test_anim_sway_2000ms(self):
+        self._probe("anim.sway_2000ms", {}, "tolerant")
+
+    def test_anim_sway_500ms(self):
+        self._probe("anim.sway_500ms", {}, "tolerant")
+
+    def test_anim_wiggle_1000ms(self):
+        self._probe("anim.wiggle_1000ms", {}, "tolerant")
+
+    def test_anim_wiggle_2000ms(self):
+        self._probe("anim.wiggle_2000ms", {}, "tolerant")
+
+    def test_anim_wiggle_500ms(self):
+        self._probe("anim.wiggle_500ms", {}, "tolerant")
+
+    def test_batch_align_bottom(self):
+        self._probe("batch.align_bottom", {}, "tolerant")
+
+    def test_batch_align_center_x(self):
+        self._probe("batch.align_center_x", {}, "tolerant")
+
+    def test_batch_align_center_y(self):
+        self._probe("batch.align_center_y", {}, "tolerant")
+
+    def test_batch_align_left(self):
+        self._probe("batch.align_left", {}, "tolerant")
+
+    def test_batch_align_right(self):
+        self._probe("batch.align_right", {}, "tolerant")
+
+    def test_batch_align_top(self):
+        self._probe("batch.align_top", {}, "tolerant")
+
+    def test_batch_distribute_horizontal(self):
+        self._probe("batch.distribute_horizontal", {}, "tolerant")
+
+    def test_batch_distribute_vertical(self):
+        self._probe("batch.distribute_vertical", {}, "tolerant")
+
+    def test_batch_hide_all_layers(self):
+        self._probe("batch.hide_all_layers", {}, "tolerant")
+
+    def test_batch_lock_all_layers(self):
+        self._probe("batch.lock_all_layers", {}, "tolerant")
+
+    def test_batch_reverse_layers(self):
+        self._probe("batch.reverse_layers", {}, "tolerant")
+
+    def test_batch_set_all_opacity_0(self):
+        self._probe("batch.set_all_opacity_0", {}, "tolerant")
+
+    def test_batch_set_all_opacity_100(self):
+        self._probe("batch.set_all_opacity_100", {}, "tolerant")
+
+    def test_batch_set_all_opacity_25(self):
+        self._probe("batch.set_all_opacity_25", {}, "tolerant")
+
+    def test_batch_set_all_opacity_50(self):
+        self._probe("batch.set_all_opacity_50", {}, "tolerant")
+
+    def test_batch_set_all_opacity_75(self):
+        self._probe("batch.set_all_opacity_75", {}, "tolerant")
+
+    def test_batch_show_all_layers(self):
+        self._probe("batch.show_all_layers", {}, "tolerant")
+
+    def test_batch_shuffle_layers(self):
+        self._probe("batch.shuffle_layers", {}, "tolerant")
+
+    def test_batch_sort_layers_by_start(self):
+        self._probe("batch.sort_layers_by_start", {}, "tolerant")
+
+    def test_batch_unlock_all_layers(self):
+        self._probe("batch.unlock_all_layers", {}, "tolerant")
+
+    def test_convert_image_jpg_60(self):
+        self._probe("convert.image_jpg_60", {}, "tolerant")
+
+    def test_convert_image_jpg_80(self):
+        self._probe("convert.image_jpg_80", {}, "tolerant")
+
+    def test_convert_image_jpg_95(self):
+        self._probe("convert.image_jpg_95", {}, "tolerant")
+
+    def test_convert_image_png(self):
+        self._probe("convert.image_png", {}, "tolerant")
+
+    def test_convert_image_webp_60(self):
+        self._probe("convert.image_webp_60", {}, "tolerant")
+
+    def test_convert_image_webp_80(self):
+        self._probe("convert.image_webp_80", {}, "tolerant")
+
+    def test_convert_image_webp_95(self):
+        self._probe("convert.image_webp_95", {}, "tolerant")
+
+    def test_export_frames_preset_360p12(self):
+        self._probe("export.frames_preset_360p12", {}, "tolerant")
+
+    def test_export_frames_preset_360p24(self):
+        self._probe("export.frames_preset_360p24", {}, "tolerant")
+
+    def test_export_frames_preset_360p30(self):
+        self._probe("export.frames_preset_360p30", {}, "tolerant")
+
+    def test_export_frames_preset_360p60(self):
+        self._probe("export.frames_preset_360p60", {}, "tolerant")
+
+    def test_export_frames_preset_720p12(self):
+        self._probe("export.frames_preset_720p12", {}, "tolerant")
+
+    def test_export_frames_preset_720p24(self):
+        self._probe("export.frames_preset_720p24", {}, "tolerant")
+
+    def test_export_frames_preset_720p30(self):
+        self._probe("export.frames_preset_720p30", {}, "tolerant")
+
+    def test_export_frames_preset_720p60(self):
+        self._probe("export.frames_preset_720p60", {}, "tolerant")
+
+    def test_export_preset_gif_1080p12(self):
+        self._probe("export.preset_gif_1080p12", {}, "tolerant")
+
+    def test_export_preset_gif_1080p24(self):
+        self._probe("export.preset_gif_1080p24", {}, "tolerant")
+
+    def test_export_preset_gif_1080p30(self):
+        self._probe("export.preset_gif_1080p30", {}, "tolerant")
+
+    def test_export_preset_gif_1080p60(self):
+        self._probe("export.preset_gif_1080p60", {}, "tolerant")
+
+    def test_export_preset_gif_240p12(self):
+        self._probe("export.preset_gif_240p12", {}, "tolerant")
+
+    def test_export_preset_gif_240p24(self):
+        self._probe("export.preset_gif_240p24", {}, "tolerant")
+
+    def test_export_preset_gif_240p30(self):
+        self._probe("export.preset_gif_240p30", {}, "tolerant")
+
+    def test_export_preset_gif_240p60(self):
+        self._probe("export.preset_gif_240p60", {}, "tolerant")
+
+    def test_export_preset_gif_360p12(self):
+        self._probe("export.preset_gif_360p12", {}, "tolerant")
+
+    def test_export_preset_gif_360p24(self):
+        self._probe("export.preset_gif_360p24", {}, "tolerant")
+
+    def test_export_preset_gif_360p30(self):
+        self._probe("export.preset_gif_360p30", {}, "tolerant")
+
+    def test_export_preset_gif_360p60(self):
+        self._probe("export.preset_gif_360p60", {}, "tolerant")
+
+    def test_export_preset_gif_480p12(self):
+        self._probe("export.preset_gif_480p12", {}, "tolerant")
+
+    def test_export_preset_gif_480p24(self):
+        self._probe("export.preset_gif_480p24", {}, "tolerant")
+
+    def test_export_preset_gif_480p30(self):
+        self._probe("export.preset_gif_480p30", {}, "tolerant")
+
+    def test_export_preset_gif_480p60(self):
+        self._probe("export.preset_gif_480p60", {}, "tolerant")
+
+    def test_export_preset_gif_720p12(self):
+        self._probe("export.preset_gif_720p12", {}, "tolerant")
+
+    def test_export_preset_gif_720p24(self):
+        self._probe("export.preset_gif_720p24", {}, "tolerant")
+
+    def test_export_preset_gif_720p30(self):
+        self._probe("export.preset_gif_720p30", {}, "tolerant")
+
+    def test_export_preset_gif_720p60(self):
+        self._probe("export.preset_gif_720p60", {}, "tolerant")
+
+    def test_export_preset_mp4_1080p12(self):
+        self._probe("export.preset_mp4_1080p12", {}, "tolerant")
+
+    def test_export_preset_mp4_1080p24(self):
+        self._probe("export.preset_mp4_1080p24", {}, "tolerant")
+
+    def test_export_preset_mp4_1080p30(self):
+        self._probe("export.preset_mp4_1080p30", {}, "tolerant")
+
+    def test_export_preset_mp4_1080p60(self):
+        self._probe("export.preset_mp4_1080p60", {}, "tolerant")
+
+    def test_export_preset_mp4_240p12(self):
+        self._probe("export.preset_mp4_240p12", {}, "tolerant")
+
+    def test_export_preset_mp4_240p24(self):
+        self._probe("export.preset_mp4_240p24", {}, "tolerant")
+
+    def test_export_preset_mp4_240p30(self):
+        self._probe("export.preset_mp4_240p30", {}, "tolerant")
+
+    def test_export_preset_mp4_240p60(self):
+        self._probe("export.preset_mp4_240p60", {}, "tolerant")
+
+    def test_export_preset_mp4_360p12(self):
+        self._probe("export.preset_mp4_360p12", {}, "tolerant")
+
+    def test_export_preset_mp4_360p24(self):
+        self._probe("export.preset_mp4_360p24", {}, "tolerant")
+
+    def test_export_preset_mp4_360p30(self):
+        self._probe("export.preset_mp4_360p30", {}, "tolerant")
+
+    def test_export_preset_mp4_360p60(self):
+        self._probe("export.preset_mp4_360p60", {}, "tolerant")
+
+    def test_export_preset_mp4_480p12(self):
+        self._probe("export.preset_mp4_480p12", {}, "tolerant")
+
+    def test_export_preset_mp4_480p24(self):
+        self._probe("export.preset_mp4_480p24", {}, "tolerant")
+
+    def test_export_preset_mp4_480p30(self):
+        self._probe("export.preset_mp4_480p30", {}, "tolerant")
+
+    def test_export_preset_mp4_480p60(self):
+        self._probe("export.preset_mp4_480p60", {}, "tolerant")
+
+    def test_export_preset_mp4_720p12(self):
+        self._probe("export.preset_mp4_720p12", {}, "tolerant")
+
+    def test_export_preset_mp4_720p24(self):
+        self._probe("export.preset_mp4_720p24", {}, "tolerant")
+
+    def test_export_preset_mp4_720p30(self):
+        self._probe("export.preset_mp4_720p30", {}, "tolerant")
+
+    def test_export_preset_mp4_720p60(self):
+        self._probe("export.preset_mp4_720p60", {}, "tolerant")
+
+    def test_fx_apply_advancedchromakey(self):
+        self._probe("fx.apply_advancedchromakey", {}, "tolerant")
+
+    def test_fx_apply_ascii(self):
+        self._probe("fx.apply_ascii", {}, "tolerant")
+
+    def test_fx_apply_autoshake(self):
+        self._probe("fx.apply_autoshake", {}, "tolerant")
+
+    def test_fx_apply_backdrop(self):
+        self._probe("fx.apply_backdrop", {}, "tolerant")
+
+    def test_fx_apply_beatblur(self):
+        self._probe("fx.apply_beatblur", {}, "tolerant")
+
+    def test_fx_apply_beatflash(self):
+        self._probe("fx.apply_beatflash", {}, "tolerant")
+
+    def test_fx_apply_beatglitch(self):
+        self._probe("fx.apply_beatglitch", {}, "tolerant")
+
+    def test_fx_apply_beatglow(self):
+        self._probe("fx.apply_beatglow", {}, "tolerant")
+
+    def test_fx_apply_beatpulse(self):
+        self._probe("fx.apply_beatpulse", {}, "tolerant")
+
+    def test_fx_apply_beatrgbsplit(self):
+        self._probe("fx.apply_beatrgbsplit", {}, "tolerant")
+
+    def test_fx_apply_beatrotate(self):
+        self._probe("fx.apply_beatrotate", {}, "tolerant")
+
+    def test_fx_apply_beatshake(self):
+        self._probe("fx.apply_beatshake", {}, "tolerant")
+
+    def test_fx_apply_beatzoom(self):
+        self._probe("fx.apply_beatzoom", {}, "tolerant")
+
+    def test_fx_apply_bend(self):
+        self._probe("fx.apply_bend", {}, "tolerant")
+
+    def test_fx_apply_bitwisecorruption(self):
+        self._probe("fx.apply_bitwisecorruption", {}, "tolerant")
+
+    def test_fx_apply_blink(self):
+        self._probe("fx.apply_blink", {}, "tolerant")
+
+    def test_fx_apply_blockdissolve(self):
+        self._probe("fx.apply_blockdissolve", {}, "tolerant")
+
+    def test_fx_apply_blocknoise(self):
+        self._probe("fx.apply_blocknoise", {}, "tolerant")
+
+    def test_fx_apply_blur(self):
+        self._probe("fx.apply_blur", {}, "tolerant")
+
+    def test_fx_apply_box(self):
+        self._probe("fx.apply_box", {}, "tolerant")
+
+    def test_fx_apply_boxblur(self):
+        self._probe("fx.apply_boxblur", {}, "tolerant")
+
+    def test_fx_apply_brightnesscontrast(self):
+        self._probe("fx.apply_brightnesscontrast", {}, "tolerant")
+
+    def test_fx_apply_brokenglass(self):
+        self._probe("fx.apply_brokenglass", {}, "tolerant")
+
+    def test_fx_apply_bulge(self):
+        self._probe("fx.apply_bulge", {}, "tolerant")
+
+    def test_fx_apply_bumpmap(self):
+        self._probe("fx.apply_bumpmap", {}, "tolerant")
+
+    def test_fx_apply_bumpmap2(self):
+        self._probe("fx.apply_bumpmap2", {}, "tolerant")
+
+    def test_fx_apply_cartoon(self):
+        self._probe("fx.apply_cartoon", {}, "tolerant")
+
+    def test_fx_apply_channelmixer(self):
+        self._probe("fx.apply_channelmixer", {}, "tolerant")
+
+    def test_fx_apply_channelremap(self):
+        self._probe("fx.apply_channelremap", {}, "tolerant")
+
+    def test_fx_apply_channelremaphsv(self):
+        self._probe("fx.apply_channelremaphsv", {}, "tolerant")
+
+    def test_fx_apply_checker(self):
+        self._probe("fx.apply_checker", {}, "tolerant")
+
+    def test_fx_apply_chromakey(self):
+        self._probe("fx.apply_chromakey", {}, "tolerant")
+
+    def test_fx_apply_chromaticzoomblur(self):
+        self._probe("fx.apply_chromaticzoomblur", {}, "tolerant")
+
+    def test_fx_apply_circularripple(self):
+        self._probe("fx.apply_circularripple", {}, "tolerant")
+
+    def test_fx_apply_clouds(self):
+        self._probe("fx.apply_clouds", {}, "tolerant")
+
+    def test_fx_apply_cmykhalftone(self):
+        self._probe("fx.apply_cmykhalftone", {}, "tolerant")
+
+    def test_fx_apply_codedisintegration(self):
+        self._probe("fx.apply_codedisintegration", {}, "tolerant")
+
+    def test_fx_apply_collider2d(self):
+        self._probe("fx.apply_collider2d", {}, "tolerant")
+
+    def test_fx_apply_coloradjust(self):
+        self._probe("fx.apply_coloradjust", {}, "tolerant")
+
+    def test_fx_apply_colorbalance(self):
+        self._probe("fx.apply_colorbalance", {}, "tolerant")
+
+    def test_fx_apply_colorize(self):
+        self._probe("fx.apply_colorize", {}, "tolerant")
+
+    def test_fx_apply_colorwheels(self):
+        self._probe("fx.apply_colorwheels", {}, "tolerant")
+
+    def test_fx_apply_contourgradient(self):
+        self._probe("fx.apply_contourgradient", {}, "tolerant")
+
+    def test_fx_apply_contourlines(self):
+        self._probe("fx.apply_contourlines", {}, "tolerant")
+
+    def test_fx_apply_contourstrips(self):
+        self._probe("fx.apply_contourstrips", {}, "tolerant")
+
+    def test_fx_apply_countupdown(self):
+        self._probe("fx.apply_countupdown", {}, "tolerant")
+
+    def test_fx_apply_crop(self):
+        self._probe("fx.apply_crop", {}, "tolerant")
+
+    def test_fx_apply_cross(self):
+        self._probe("fx.apply_cross", {}, "tolerant")
+
+    def test_fx_apply_cube(self):
+        self._probe("fx.apply_cube", {}, "tolerant")
+
+    def test_fx_apply_curl(self):
+        self._probe("fx.apply_curl", {}, "tolerant")
+
+    def test_fx_apply_cylinder(self):
+        self._probe("fx.apply_cylinder", {}, "tolerant")
+
+    def test_fx_apply_darkglow(self):
+        self._probe("fx.apply_darkglow", {}, "tolerant")
+
+    def test_fx_apply_datamosh(self):
+        self._probe("fx.apply_datamosh", {}, "tolerant")
+
+    def test_fx_apply_deepglow(self):
+        self._probe("fx.apply_deepglow", {}, "tolerant")
+
+    def test_fx_apply_denoise(self):
+        self._probe("fx.apply_denoise", {}, "tolerant")
+
+    def test_fx_apply_difference(self):
+        self._probe("fx.apply_difference", {}, "tolerant")
+
+    def test_fx_apply_differencematte(self):
+        self._probe("fx.apply_differencematte", {}, "tolerant")
+
+    def test_fx_apply_directionalblur(self):
+        self._probe("fx.apply_directionalblur", {}, "tolerant")
+
+    def test_fx_apply_displacementmap(self):
+        self._probe("fx.apply_displacementmap", {}, "tolerant")
+
+    def test_fx_apply_dissolve(self):
+        self._probe("fx.apply_dissolve", {}, "tolerant")
+
+    def test_fx_apply_dots(self):
+        self._probe("fx.apply_dots", {}, "tolerant")
+
+    def test_fx_apply_drawingprogress(self):
+        self._probe("fx.apply_drawingprogress", {}, "tolerant")
+
+    def test_fx_apply_dropshadow(self):
+        self._probe("fx.apply_dropshadow", {}, "tolerant")
+
+    def test_fx_apply_duotone(self):
+        self._probe("fx.apply_duotone", {}, "tolerant")
+
+    def test_fx_apply_echo(self):
+        self._probe("fx.apply_echo", {}, "tolerant")
+
+    def test_fx_apply_edgedetect(self):
+        self._probe("fx.apply_edgedetect", {}, "tolerant")
+
+    def test_fx_apply_edgeglow(self):
+        self._probe("fx.apply_edgeglow", {}, "tolerant")
+
+    def test_fx_apply_electricedges(self):
+        self._probe("fx.apply_electricedges", {}, "tolerant")
+
+    def test_fx_apply_ellipsoid(self):
+        self._probe("fx.apply_ellipsoid", {}, "tolerant")
+
+    def test_fx_apply_emboss(self):
+        self._probe("fx.apply_emboss", {}, "tolerant")
+
+    def test_fx_apply_energybeam(self):
+        self._probe("fx.apply_energybeam", {}, "tolerant")
+
+    def test_fx_apply_exposure(self):
+        self._probe("fx.apply_exposure", {}, "tolerant")
+
+    def test_fx_apply_facetrack(self):
+        self._probe("fx.apply_facetrack", {}, "tolerant")
+
+    def test_fx_apply_fade(self):
+        self._probe("fx.apply_fade", {}, "tolerant")
+
+    def test_fx_apply_feather(self):
+        self._probe("fx.apply_feather", {}, "tolerant")
+
+    def test_fx_apply_fillbehind(self):
+        self._probe("fx.apply_fillbehind", {}, "tolerant")
+
+    def test_fx_apply_filmgrain(self):
+        self._probe("fx.apply_filmgrain", {}, "tolerant")
+
+    def test_fx_apply_flicker(self):
+        self._probe("fx.apply_flicker", {}, "tolerant")
+
+    def test_fx_apply_flip(self):
+        self._probe("fx.apply_flip", {}, "tolerant")
+
+    def test_fx_apply_fontweight(self):
+        self._probe("fx.apply_fontweight", {}, "tolerant")
+
+    def test_fx_apply_fourcolor(self):
+        self._probe("fx.apply_fourcolor", {}, "tolerant")
+
+    def test_fx_apply_fractalridges(self):
+        self._probe("fx.apply_fractalridges", {}, "tolerant")
+
+    def test_fx_apply_fractalwarp(self):
+        self._probe("fx.apply_fractalwarp", {}, "tolerant")
+
+    def test_fx_apply_fracture3d(self):
+        self._probe("fx.apply_fracture3d", {}, "tolerant")
+
+    def test_fx_apply_fringeclean(self):
+        self._probe("fx.apply_fringeclean", {}, "tolerant")
+
+    def test_fx_apply_gaussianblur(self):
+        self._probe("fx.apply_gaussianblur", {}, "tolerant")
+
+    def test_fx_apply_glass(self):
+        self._probe("fx.apply_glass", {}, "tolerant")
+
+    def test_fx_apply_glitch(self):
+        self._probe("fx.apply_glitch", {}, "tolerant")
+
+    def test_fx_apply_glow(self):
+        self._probe("fx.apply_glow", {}, "tolerant")
+
+    def test_fx_apply_glowscan(self):
+        self._probe("fx.apply_glowscan", {}, "tolerant")
+
+    def test_fx_apply_gradientmap(self):
+        self._probe("fx.apply_gradientmap", {}, "tolerant")
+
+    def test_fx_apply_gradientoverlay(self):
+        self._probe("fx.apply_gradientoverlay", {}, "tolerant")
+
+    def test_fx_apply_grid(self):
+        self._probe("fx.apply_grid", {}, "tolerant")
+
+    def test_fx_apply_gridrepeat(self):
+        self._probe("fx.apply_gridrepeat", {}, "tolerant")
+
+    def test_fx_apply_grunge(self):
+        self._probe("fx.apply_grunge", {}, "tolerant")
+
+    def test_fx_apply_halftone(self):
+        self._probe("fx.apply_halftone", {}, "tolerant")
+
+    def test_fx_apply_halftonelines(self):
+        self._probe("fx.apply_halftonelines", {}, "tolerant")
+
+    def test_fx_apply_heart(self):
+        self._probe("fx.apply_heart", {}, "tolerant")
+
+    def test_fx_apply_hexagontilerotate(self):
+        self._probe("fx.apply_hexagontilerotate", {}, "tolerant")
+
+    def test_fx_apply_hexagontileshift(self):
+        self._probe("fx.apply_hexagontileshift", {}, "tolerant")
+
+    def test_fx_apply_hexagontiling(self):
+        self._probe("fx.apply_hexagontiling", {}, "tolerant")
+
+    def test_fx_apply_hexgrid(self):
+        self._probe("fx.apply_hexgrid", {}, "tolerant")
+
+    def test_fx_apply_hexprism(self):
+        self._probe("fx.apply_hexprism", {}, "tolerant")
+
+    def test_fx_apply_highlightshadow(self):
+        self._probe("fx.apply_highlightshadow", {}, "tolerant")
+
+    def test_fx_apply_hollowbox(self):
+        self._probe("fx.apply_hollowbox", {}, "tolerant")
+
+    def test_fx_apply_hsl(self):
+        self._probe("fx.apply_hsl", {}, "tolerant")
+
+    def test_fx_apply_huesaturation(self):
+        self._probe("fx.apply_huesaturation", {}, "tolerant")
+
+    def test_fx_apply_hueshift(self):
+        self._probe("fx.apply_hueshift", {}, "tolerant")
+
+    def test_fx_apply_innerblur(self):
+        self._probe("fx.apply_innerblur", {}, "tolerant")
+
+    def test_fx_apply_innerbulge(self):
+        self._probe("fx.apply_innerbulge", {}, "tolerant")
+
+    def test_fx_apply_innerglow(self):
+        self._probe("fx.apply_innerglow", {}, "tolerant")
+
+    def test_fx_apply_invert(self):
+        self._probe("fx.apply_invert", {}, "tolerant")
+
+    def test_fx_apply_iridescence(self):
+        self._probe("fx.apply_iridescence", {}, "tolerant")
+
+    def test_fx_apply_kaleidoscope(self):
+        self._probe("fx.apply_kaleidoscope", {}, "tolerant")
+
+    def test_fx_apply_lensblur(self):
+        self._probe("fx.apply_lensblur", {}, "tolerant")
+
+    def test_fx_apply_lensflare(self):
+        self._probe("fx.apply_lensflare", {}, "tolerant")
+
+    def test_fx_apply_levels(self):
+        self._probe("fx.apply_levels", {}, "tolerant")
+
+    def test_fx_apply_lightglow(self):
+        self._probe("fx.apply_lightglow", {}, "tolerant")
+
+    def test_fx_apply_lightning(self):
+        self._probe("fx.apply_lightning", {}, "tolerant")
+
+    def test_fx_apply_lightsweep(self):
+        self._probe("fx.apply_lightsweep", {}, "tolerant")
+
+    def test_fx_apply_linearrepeat(self):
+        self._probe("fx.apply_linearrepeat", {}, "tolerant")
+
+    def test_fx_apply_linearstreaks(self):
+        self._probe("fx.apply_linearstreaks", {}, "tolerant")
+
+    def test_fx_apply_liquidglass(self):
+        self._probe("fx.apply_liquidglass", {}, "tolerant")
+
+    def test_fx_apply_longshadow(self):
+        self._probe("fx.apply_longshadow", {}, "tolerant")
+
+    def test_fx_apply_lumakey(self):
+        self._probe("fx.apply_lumakey", {}, "tolerant")
+
+    def test_fx_apply_lumastamp(self):
+        self._probe("fx.apply_lumastamp", {}, "tolerant")
+
+    def test_fx_apply_magnifybackground(self):
+        self._probe("fx.apply_magnifybackground", {}, "tolerant")
+
+    def test_fx_apply_maskblur(self):
+        self._probe("fx.apply_maskblur", {}, "tolerant")
+
+    def test_fx_apply_mattechoker(self):
+        self._probe("fx.apply_mattechoker", {}, "tolerant")
+
+    def test_fx_apply_mirror(self):
+        self._probe("fx.apply_mirror", {}, "tolerant")
+
+    def test_fx_apply_mosaic(self):
+        self._probe("fx.apply_mosaic", {}, "tolerant")
+
+    def test_fx_apply_motionblur(self):
+        self._probe("fx.apply_motionblur", {}, "tolerant")
+
+    def test_fx_apply_movealongpath(self):
+        self._probe("fx.apply_movealongpath", {}, "tolerant")
+
+    def test_fx_apply_noise(self):
+        self._probe("fx.apply_noise", {}, "tolerant")
+
+    def test_fx_apply_noisedisplace(self):
+        self._probe("fx.apply_noisedisplace", {}, "tolerant")
+
+    def test_fx_apply_objecttrack(self):
+        self._probe("fx.apply_objecttrack", {}, "tolerant")
+
+    def test_fx_apply_octahedron(self):
+        self._probe("fx.apply_octahedron", {}, "tolerant")
+
+    def test_fx_apply_offset(self):
+        self._probe("fx.apply_offset", {}, "tolerant")
+
+    def test_fx_apply_ominodiffusion(self):
+        self._probe("fx.apply_ominodiffusion", {}, "tolerant")
+
+    def test_fx_apply_ominoglass(self):
+        self._probe("fx.apply_ominoglass", {}, "tolerant")
+
+    def test_fx_apply_oscillate(self):
+        self._probe("fx.apply_oscillate", {}, "tolerant")
+
+    def test_fx_apply_outline(self):
+        self._probe("fx.apply_outline", {}, "tolerant")
+
+    def test_fx_apply_pagecurl(self):
+        self._probe("fx.apply_pagecurl", {}, "tolerant")
+
+    def test_fx_apply_palettemap(self):
+        self._probe("fx.apply_palettemap", {}, "tolerant")
+
+    def test_fx_apply_parenthelper(self):
+        self._probe("fx.apply_parenthelper", {}, "tolerant")
+
+    def test_fx_apply_particles(self):
+        self._probe("fx.apply_particles", {}, "tolerant")
+
+    def test_fx_apply_pixelate(self):
+        self._probe("fx.apply_pixelate", {}, "tolerant")
+
+    def test_fx_apply_pixelsort(self):
+        self._probe("fx.apply_pixelsort", {}, "tolerant")
+
+    def test_fx_apply_pixeltiles(self):
+        self._probe("fx.apply_pixeltiles", {}, "tolerant")
+
+    def test_fx_apply_polar(self):
+        self._probe("fx.apply_polar", {}, "tolerant")
+
+    def test_fx_apply_polardisplacement(self):
+        self._probe("fx.apply_polardisplacement", {}, "tolerant")
+
+    def test_fx_apply_posterize(self):
+        self._probe("fx.apply_posterize", {}, "tolerant")
+
+    def test_fx_apply_pulseopacity(self):
+        self._probe("fx.apply_pulseopacity", {}, "tolerant")
+
+    def test_fx_apply_pulsesize(self):
+        self._probe("fx.apply_pulsesize", {}, "tolerant")
+
+    def test_fx_apply_puppet(self):
+        self._probe("fx.apply_puppet", {}, "tolerant")
+
+    def test_fx_apply_pyramid(self):
+        self._probe("fx.apply_pyramid", {}, "tolerant")
+
+    def test_fx_apply_radialblur(self):
+        self._probe("fx.apply_radialblur", {}, "tolerant")
+
+    def test_fx_apply_radialrays(self):
+        self._probe("fx.apply_radialrays", {}, "tolerant")
+
+    def test_fx_apply_radialrepeat(self):
+        self._probe("fx.apply_radialrepeat", {}, "tolerant")
+
+    def test_fx_apply_radialshadow(self):
+        self._probe("fx.apply_radialshadow", {}, "tolerant")
+
+    def test_fx_apply_radialwipe(self):
+        self._probe("fx.apply_radialwipe", {}, "tolerant")
+
+    def test_fx_apply_randomdisplace(self):
+        self._probe("fx.apply_randomdisplace", {}, "tolerant")
+
+    def test_fx_apply_randomjitter(self):
+        self._probe("fx.apply_randomjitter", {}, "tolerant")
+
+    def test_fx_apply_rasterextrude(self):
+        self._probe("fx.apply_rasterextrude", {}, "tolerant")
+
+    def test_fx_apply_rastertransform(self):
+        self._probe("fx.apply_rastertransform", {}, "tolerant")
+
+    def test_fx_apply_rays(self):
+        self._probe("fx.apply_rays", {}, "tolerant")
+
+    def test_fx_apply_reorient360(self):
+        self._probe("fx.apply_reorient360", {}, "tolerant")
+
+    def test_fx_apply_repeat(self):
+        self._probe("fx.apply_repeat", {}, "tolerant")
+
+    def test_fx_apply_repeatalongpath(self):
+        self._probe("fx.apply_repeatalongpath", {}, "tolerant")
+
+    def test_fx_apply_replacecolor(self):
+        self._probe("fx.apply_replacecolor", {}, "tolerant")
+
+    def test_fx_apply_retrodither(self):
+        self._probe("fx.apply_retrodither", {}, "tolerant")
+
+    def test_fx_apply_rgbsplit(self):
+        self._probe("fx.apply_rgbsplit", {}, "tolerant")
+
+    def test_fx_apply_ribbon(self):
+        self._probe("fx.apply_ribbon", {}, "tolerant")
+
+    def test_fx_apply_ring(self):
+        self._probe("fx.apply_ring", {}, "tolerant")
+
+    def test_fx_apply_ripple(self):
+        self._probe("fx.apply_ripple", {}, "tolerant")
+
+    def test_fx_apply_roughenedges(self):
+        self._probe("fx.apply_roughenedges", {}, "tolerant")
+
+    def test_fx_apply_saturationvibrance(self):
+        self._probe("fx.apply_saturationvibrance", {}, "tolerant")
+
+    def test_fx_apply_scaleassist(self):
+        self._probe("fx.apply_scaleassist", {}, "tolerant")
+
+    def test_fx_apply_scanlines(self):
+        self._probe("fx.apply_scanlines", {}, "tolerant")
+
+    def test_fx_apply_scatter3d(self):
+        self._probe("fx.apply_scatter3d", {}, "tolerant")
+
+    def test_fx_apply_scatterfield(self):
+        self._probe("fx.apply_scatterfield", {}, "tolerant")
+
+    def test_fx_apply_scatterrepeat(self):
+        self._probe("fx.apply_scatterrepeat", {}, "tolerant")
+
+    def test_fx_apply_sepia(self):
+        self._probe("fx.apply_sepia", {}, "tolerant")
+
+    def test_fx_apply_sharpen(self):
+        self._probe("fx.apply_sharpen", {}, "tolerant")
+
+    def test_fx_apply_shutterblur(self):
+        self._probe("fx.apply_shutterblur", {}, "tolerant")
+
+    def test_fx_apply_simplestarfield(self):
+        self._probe("fx.apply_simplestarfield", {}, "tolerant")
+
+    def test_fx_apply_smear(self):
+        self._probe("fx.apply_smear", {}, "tolerant")
+
+    def test_fx_apply_smoothbevel(self):
+        self._probe("fx.apply_smoothbevel", {}, "tolerant")
+
+    def test_fx_apply_smoothedges(self):
+        self._probe("fx.apply_smoothedges", {}, "tolerant")
+
+    def test_fx_apply_softglow(self):
+        self._probe("fx.apply_softglow", {}, "tolerant")
+
+    def test_fx_apply_solid(self):
+        self._probe("fx.apply_solid", {}, "tolerant")
+
+    def test_fx_apply_solidmatte(self):
+        self._probe("fx.apply_solidmatte", {}, "tolerant")
+
+    def test_fx_apply_spectralmap(self):
+        self._probe("fx.apply_spectralmap", {}, "tolerant")
+
+    def test_fx_apply_spherize(self):
+        self._probe("fx.apply_spherize", {}, "tolerant")
+
+    def test_fx_apply_spillclean(self):
+        self._probe("fx.apply_spillclean", {}, "tolerant")
+
+    def test_fx_apply_spin(self):
+        self._probe("fx.apply_spin", {}, "tolerant")
+
+    def test_fx_apply_spinblur(self):
+        self._probe("fx.apply_spinblur", {}, "tolerant")
+
+    def test_fx_apply_spinstreaks(self):
+        self._probe("fx.apply_spinstreaks", {}, "tolerant")
+
+    def test_fx_apply_splittone(self):
+        self._probe("fx.apply_splittone", {}, "tolerant")
+
+    def test_fx_apply_spotcolor(self):
+        self._probe("fx.apply_spotcolor", {}, "tolerant")
+
+    def test_fx_apply_spritecontroller(self):
+        self._probe("fx.apply_spritecontroller", {}, "tolerant")
+
+    def test_fx_apply_spritecorruption(self):
+        self._probe("fx.apply_spritecorruption", {}, "tolerant")
+
+    def test_fx_apply_squeeze(self):
+        self._probe("fx.apply_squeeze", {}, "tolerant")
+
+    def test_fx_apply_stabilizer(self):
+        self._probe("fx.apply_stabilizer", {}, "tolerant")
+
+    def test_fx_apply_star(self):
+        self._probe("fx.apply_star", {}, "tolerant")
+
+    def test_fx_apply_starfield(self):
+        self._probe("fx.apply_starfield", {}, "tolerant")
+
+    def test_fx_apply_starpolyhedron(self):
+        self._probe("fx.apply_starpolyhedron", {}, "tolerant")
+
+    def test_fx_apply_starprism(self):
+        self._probe("fx.apply_starprism", {}, "tolerant")
+
+    def test_fx_apply_static(self):
+        self._probe("fx.apply_static", {}, "tolerant")
+
+    def test_fx_apply_streakstrips(self):
+        self._probe("fx.apply_streakstrips", {}, "tolerant")
+
+    def test_fx_apply_stretch(self):
+        self._probe("fx.apply_stretch", {}, "tolerant")
+
+    def test_fx_apply_stretchaxis(self):
+        self._probe("fx.apply_stretchaxis", {}, "tolerant")
+
+    def test_fx_apply_stripes(self):
+        self._probe("fx.apply_stripes", {}, "tolerant")
+
+    def test_fx_apply_strokecolor(self):
+        self._probe("fx.apply_strokecolor", {}, "tolerant")
+
+    def test_fx_apply_stroketaper(self):
+        self._probe("fx.apply_stroketaper", {}, "tolerant")
+
+    def test_fx_apply_swing(self):
+        self._probe("fx.apply_swing", {}, "tolerant")
+
+    def test_fx_apply_temperature(self):
+        self._probe("fx.apply_temperature", {}, "tolerant")
+
+    def test_fx_apply_textblips(self):
+        self._probe("fx.apply_textblips", {}, "tolerant")
+
+    def test_fx_apply_textpath(self):
+        self._probe("fx.apply_textpath", {}, "tolerant")
+
+    def test_fx_apply_textphysics(self):
+        self._probe("fx.apply_textphysics", {}, "tolerant")
+
+    def test_fx_apply_textprogress(self):
+        self._probe("fx.apply_textprogress", {}, "tolerant")
+
+    def test_fx_apply_textrandomizer(self):
+        self._probe("fx.apply_textrandomizer", {}, "tolerant")
+
+    def test_fx_apply_textshake(self):
+        self._probe("fx.apply_textshake", {}, "tolerant")
+
+    def test_fx_apply_textspacing(self):
+        self._probe("fx.apply_textspacing", {}, "tolerant")
+
+    def test_fx_apply_texttransform(self):
+        self._probe("fx.apply_texttransform", {}, "tolerant")
+
+    def test_fx_apply_threshold(self):
+        self._probe("fx.apply_threshold", {}, "tolerant")
+
+    def test_fx_apply_tile(self):
+        self._probe("fx.apply_tile", {}, "tolerant")
+
+    def test_fx_apply_tilerotate(self):
+        self._probe("fx.apply_tilerotate", {}, "tolerant")
+
+    def test_fx_apply_tiles(self):
+        self._probe("fx.apply_tiles", {}, "tolerant")
+
+    def test_fx_apply_tileshift(self):
+        self._probe("fx.apply_tileshift", {}, "tolerant")
+
+    def test_fx_apply_timecode(self):
+        self._probe("fx.apply_timecode", {}, "tolerant")
+
+    def test_fx_apply_timequant(self):
+        self._probe("fx.apply_timequant", {}, "tolerant")
+
+    def test_fx_apply_timeslice(self):
+        self._probe("fx.apply_timeslice", {}, "tolerant")
+
+    def test_fx_apply_tint(self):
+        self._probe("fx.apply_tint", {}, "tolerant")
+
+    def test_fx_apply_torus(self):
+        self._probe("fx.apply_torus", {}, "tolerant")
+
+    def test_fx_apply_tunnel(self):
+        self._probe("fx.apply_tunnel", {}, "tolerant")
+
+    def test_fx_apply_turbulence(self):
+        self._probe("fx.apply_turbulence", {}, "tolerant")
+
+    def test_fx_apply_turbulentdisplace(self):
+        self._probe("fx.apply_turbulentdisplace", {}, "tolerant")
+
+    def test_fx_apply_twirl(self):
+        self._probe("fx.apply_twirl", {}, "tolerant")
+
+    def test_fx_apply_unsharpmask(self):
+        self._probe("fx.apply_unsharpmask", {}, "tolerant")
+
+    def test_fx_apply_vaporize(self):
+        self._probe("fx.apply_vaporize", {}, "tolerant")
+
+    def test_fx_apply_vhs(self):
+        self._probe("fx.apply_vhs", {}, "tolerant")
+
+    def test_fx_apply_videofeedback(self):
+        self._probe("fx.apply_videofeedback", {}, "tolerant")
+
+    def test_fx_apply_viewer360(self):
+        self._probe("fx.apply_viewer360", {}, "tolerant")
+
+    def test_fx_apply_vignette(self):
+        self._probe("fx.apply_vignette", {}, "tolerant")
+
+    def test_fx_apply_volumetricclouds(self):
+        self._probe("fx.apply_volumetricclouds", {}, "tolerant")
+
+    def test_fx_apply_voronoicells(self):
+        self._probe("fx.apply_voronoicells", {}, "tolerant")
+
+    def test_fx_apply_vortexblur(self):
+        self._probe("fx.apply_vortexblur", {}, "tolerant")
+
+    def test_fx_apply_warmglow(self):
+        self._probe("fx.apply_warmglow", {}, "tolerant")
+
+    def test_fx_apply_warpblur(self):
+        self._probe("fx.apply_warpblur", {}, "tolerant")
+
+    def test_fx_apply_wavewarp(self):
+        self._probe("fx.apply_wavewarp", {}, "tolerant")
+
+    def test_fx_apply_wipe(self):
+        self._probe("fx.apply_wipe", {}, "tolerant")
+
+    def test_fx_apply_zoomstreaks(self):
+        self._probe("fx.apply_zoomstreaks", {}, "tolerant")
+
+    def test_fx_soft_advancedchromakey(self):
+        self._probe("fx.soft_advancedchromakey", {}, "tolerant")
+
+    def test_fx_soft_ascii(self):
+        self._probe("fx.soft_ascii", {}, "tolerant")
+
+    def test_fx_soft_autoshake(self):
+        self._probe("fx.soft_autoshake", {}, "tolerant")
+
+    def test_fx_soft_backdrop(self):
+        self._probe("fx.soft_backdrop", {}, "tolerant")
+
+    def test_fx_soft_beatblur(self):
+        self._probe("fx.soft_beatblur", {}, "tolerant")
+
+    def test_fx_soft_beatflash(self):
+        self._probe("fx.soft_beatflash", {}, "tolerant")
+
+    def test_fx_soft_beatglitch(self):
+        self._probe("fx.soft_beatglitch", {}, "tolerant")
+
+    def test_fx_soft_beatglow(self):
+        self._probe("fx.soft_beatglow", {}, "tolerant")
+
+    def test_fx_soft_beatpulse(self):
+        self._probe("fx.soft_beatpulse", {}, "tolerant")
+
+    def test_fx_soft_beatrgbsplit(self):
+        self._probe("fx.soft_beatrgbsplit", {}, "tolerant")
+
+    def test_fx_soft_beatrotate(self):
+        self._probe("fx.soft_beatrotate", {}, "tolerant")
+
+    def test_fx_soft_beatshake(self):
+        self._probe("fx.soft_beatshake", {}, "tolerant")
+
+    def test_fx_soft_beatzoom(self):
+        self._probe("fx.soft_beatzoom", {}, "tolerant")
+
+    def test_fx_soft_bend(self):
+        self._probe("fx.soft_bend", {}, "tolerant")
+
+    def test_fx_soft_bitwisecorruption(self):
+        self._probe("fx.soft_bitwisecorruption", {}, "tolerant")
+
+    def test_fx_soft_blink(self):
+        self._probe("fx.soft_blink", {}, "tolerant")
+
+    def test_fx_soft_blockdissolve(self):
+        self._probe("fx.soft_blockdissolve", {}, "tolerant")
+
+    def test_fx_soft_blocknoise(self):
+        self._probe("fx.soft_blocknoise", {}, "tolerant")
+
+    def test_fx_soft_blur(self):
+        self._probe("fx.soft_blur", {}, "tolerant")
+
+    def test_fx_soft_box(self):
+        self._probe("fx.soft_box", {}, "tolerant")
+
+    def test_fx_soft_boxblur(self):
+        self._probe("fx.soft_boxblur", {}, "tolerant")
+
+    def test_fx_soft_brightnesscontrast(self):
+        self._probe("fx.soft_brightnesscontrast", {}, "tolerant")
+
+    def test_fx_soft_brokenglass(self):
+        self._probe("fx.soft_brokenglass", {}, "tolerant")
+
+    def test_fx_soft_bulge(self):
+        self._probe("fx.soft_bulge", {}, "tolerant")
+
+    def test_fx_soft_bumpmap(self):
+        self._probe("fx.soft_bumpmap", {}, "tolerant")
+
+    def test_fx_soft_bumpmap2(self):
+        self._probe("fx.soft_bumpmap2", {}, "tolerant")
+
+    def test_fx_soft_cartoon(self):
+        self._probe("fx.soft_cartoon", {}, "tolerant")
+
+    def test_fx_soft_channelmixer(self):
+        self._probe("fx.soft_channelmixer", {}, "tolerant")
+
+    def test_fx_soft_checker(self):
+        self._probe("fx.soft_checker", {}, "tolerant")
+
+    def test_fx_soft_chromakey(self):
+        self._probe("fx.soft_chromakey", {}, "tolerant")
+
+    def test_fx_soft_chromaticzoomblur(self):
+        self._probe("fx.soft_chromaticzoomblur", {}, "tolerant")
+
+    def test_fx_soft_circularripple(self):
+        self._probe("fx.soft_circularripple", {}, "tolerant")
+
+    def test_fx_soft_clouds(self):
+        self._probe("fx.soft_clouds", {}, "tolerant")
+
+    def test_fx_soft_cmykhalftone(self):
+        self._probe("fx.soft_cmykhalftone", {}, "tolerant")
+
+    def test_fx_soft_codedisintegration(self):
+        self._probe("fx.soft_codedisintegration", {}, "tolerant")
+
+    def test_fx_soft_collider2d(self):
+        self._probe("fx.soft_collider2d", {}, "tolerant")
+
+    def test_fx_soft_coloradjust(self):
+        self._probe("fx.soft_coloradjust", {}, "tolerant")
+
+    def test_fx_soft_colorbalance(self):
+        self._probe("fx.soft_colorbalance", {}, "tolerant")
+
+    def test_fx_soft_colorize(self):
+        self._probe("fx.soft_colorize", {}, "tolerant")
+
+    def test_fx_soft_colorwheels(self):
+        self._probe("fx.soft_colorwheels", {}, "tolerant")
+
+    def test_fx_soft_contourgradient(self):
+        self._probe("fx.soft_contourgradient", {}, "tolerant")
+
+    def test_fx_soft_contourlines(self):
+        self._probe("fx.soft_contourlines", {}, "tolerant")
+
+    def test_fx_soft_contourstrips(self):
+        self._probe("fx.soft_contourstrips", {}, "tolerant")
+
+    def test_fx_soft_countupdown(self):
+        self._probe("fx.soft_countupdown", {}, "tolerant")
+
+    def test_fx_soft_crop(self):
+        self._probe("fx.soft_crop", {}, "tolerant")
+
+    def test_fx_soft_cross(self):
+        self._probe("fx.soft_cross", {}, "tolerant")
+
+    def test_fx_soft_cube(self):
+        self._probe("fx.soft_cube", {}, "tolerant")
+
+    def test_fx_soft_curl(self):
+        self._probe("fx.soft_curl", {}, "tolerant")
+
+    def test_fx_soft_cylinder(self):
+        self._probe("fx.soft_cylinder", {}, "tolerant")
+
+    def test_fx_soft_darkglow(self):
+        self._probe("fx.soft_darkglow", {}, "tolerant")
+
+    def test_fx_soft_datamosh(self):
+        self._probe("fx.soft_datamosh", {}, "tolerant")
+
+    def test_fx_soft_deepglow(self):
+        self._probe("fx.soft_deepglow", {}, "tolerant")
+
+    def test_fx_soft_denoise(self):
+        self._probe("fx.soft_denoise", {}, "tolerant")
+
+    def test_fx_soft_difference(self):
+        self._probe("fx.soft_difference", {}, "tolerant")
+
+    def test_fx_soft_differencematte(self):
+        self._probe("fx.soft_differencematte", {}, "tolerant")
+
+    def test_fx_soft_directionalblur(self):
+        self._probe("fx.soft_directionalblur", {}, "tolerant")
+
+    def test_fx_soft_dissolve(self):
+        self._probe("fx.soft_dissolve", {}, "tolerant")
+
+    def test_fx_soft_dots(self):
+        self._probe("fx.soft_dots", {}, "tolerant")
+
+    def test_fx_soft_drawingprogress(self):
+        self._probe("fx.soft_drawingprogress", {}, "tolerant")
+
+    def test_fx_soft_dropshadow(self):
+        self._probe("fx.soft_dropshadow", {}, "tolerant")
+
+    def test_fx_soft_duotone(self):
+        self._probe("fx.soft_duotone", {}, "tolerant")
+
+    def test_fx_soft_echo(self):
+        self._probe("fx.soft_echo", {}, "tolerant")
+
+    def test_fx_soft_edgedetect(self):
+        self._probe("fx.soft_edgedetect", {}, "tolerant")
+
+    def test_fx_soft_edgeglow(self):
+        self._probe("fx.soft_edgeglow", {}, "tolerant")
+
+    def test_fx_soft_electricedges(self):
+        self._probe("fx.soft_electricedges", {}, "tolerant")
+
+    def test_fx_soft_ellipsoid(self):
+        self._probe("fx.soft_ellipsoid", {}, "tolerant")
+
+    def test_fx_soft_emboss(self):
+        self._probe("fx.soft_emboss", {}, "tolerant")
+
+    def test_fx_soft_energybeam(self):
+        self._probe("fx.soft_energybeam", {}, "tolerant")
+
+    def test_fx_soft_exposure(self):
+        self._probe("fx.soft_exposure", {}, "tolerant")
+
+    def test_fx_soft_facetrack(self):
+        self._probe("fx.soft_facetrack", {}, "tolerant")
+
+    def test_fx_soft_fade(self):
+        self._probe("fx.soft_fade", {}, "tolerant")
+
+    def test_fx_soft_feather(self):
+        self._probe("fx.soft_feather", {}, "tolerant")
+
+    def test_fx_soft_fillbehind(self):
+        self._probe("fx.soft_fillbehind", {}, "tolerant")
+
+    def test_fx_soft_filmgrain(self):
+        self._probe("fx.soft_filmgrain", {}, "tolerant")
+
+    def test_fx_soft_flicker(self):
+        self._probe("fx.soft_flicker", {}, "tolerant")
+
+    def test_fx_soft_flip(self):
+        self._probe("fx.soft_flip", {}, "tolerant")
+
+    def test_fx_soft_fontweight(self):
+        self._probe("fx.soft_fontweight", {}, "tolerant")
+
+    def test_fx_soft_fourcolor(self):
+        self._probe("fx.soft_fourcolor", {}, "tolerant")
+
+    def test_fx_soft_fractalridges(self):
+        self._probe("fx.soft_fractalridges", {}, "tolerant")
+
+    def test_fx_soft_fractalwarp(self):
+        self._probe("fx.soft_fractalwarp", {}, "tolerant")
+
+    def test_fx_soft_fracture3d(self):
+        self._probe("fx.soft_fracture3d", {}, "tolerant")
+
+    def test_fx_soft_fringeclean(self):
+        self._probe("fx.soft_fringeclean", {}, "tolerant")
+
+    def test_fx_soft_gaussianblur(self):
+        self._probe("fx.soft_gaussianblur", {}, "tolerant")
+
+    def test_fx_soft_glass(self):
+        self._probe("fx.soft_glass", {}, "tolerant")
+
+    def test_fx_soft_glitch(self):
+        self._probe("fx.soft_glitch", {}, "tolerant")
+
+    def test_fx_soft_glow(self):
+        self._probe("fx.soft_glow", {}, "tolerant")
+
+    def test_fx_soft_glowscan(self):
+        self._probe("fx.soft_glowscan", {}, "tolerant")
+
+    def test_fx_soft_gradientmap(self):
+        self._probe("fx.soft_gradientmap", {}, "tolerant")
+
+    def test_fx_soft_gradientoverlay(self):
+        self._probe("fx.soft_gradientoverlay", {}, "tolerant")
+
+    def test_fx_soft_grid(self):
+        self._probe("fx.soft_grid", {}, "tolerant")
+
+    def test_fx_soft_gridrepeat(self):
+        self._probe("fx.soft_gridrepeat", {}, "tolerant")
+
+    def test_fx_soft_grunge(self):
+        self._probe("fx.soft_grunge", {}, "tolerant")
+
+    def test_fx_soft_halftone(self):
+        self._probe("fx.soft_halftone", {}, "tolerant")
+
+    def test_fx_soft_halftonelines(self):
+        self._probe("fx.soft_halftonelines", {}, "tolerant")
+
+    def test_fx_soft_heart(self):
+        self._probe("fx.soft_heart", {}, "tolerant")
+
+    def test_fx_soft_hexagontilerotate(self):
+        self._probe("fx.soft_hexagontilerotate", {}, "tolerant")
+
+    def test_fx_soft_hexagontileshift(self):
+        self._probe("fx.soft_hexagontileshift", {}, "tolerant")
+
+    def test_fx_soft_hexagontiling(self):
+        self._probe("fx.soft_hexagontiling", {}, "tolerant")
+
+    def test_fx_soft_hexgrid(self):
+        self._probe("fx.soft_hexgrid", {}, "tolerant")
+
+    def test_fx_soft_hexprism(self):
+        self._probe("fx.soft_hexprism", {}, "tolerant")
+
+    def test_fx_soft_highlightshadow(self):
+        self._probe("fx.soft_highlightshadow", {}, "tolerant")
+
+    def test_fx_soft_hollowbox(self):
+        self._probe("fx.soft_hollowbox", {}, "tolerant")
+
+    def test_fx_soft_hsl(self):
+        self._probe("fx.soft_hsl", {}, "tolerant")
+
+    def test_fx_soft_huesaturation(self):
+        self._probe("fx.soft_huesaturation", {}, "tolerant")
+
+    def test_fx_soft_innerblur(self):
+        self._probe("fx.soft_innerblur", {}, "tolerant")
+
+    def test_fx_soft_innerbulge(self):
+        self._probe("fx.soft_innerbulge", {}, "tolerant")
+
+    def test_fx_soft_innerglow(self):
+        self._probe("fx.soft_innerglow", {}, "tolerant")
+
+    def test_fx_soft_invert(self):
+        self._probe("fx.soft_invert", {}, "tolerant")
+
+    def test_fx_soft_iridescence(self):
+        self._probe("fx.soft_iridescence", {}, "tolerant")
+
+    def test_fx_soft_kaleidoscope(self):
+        self._probe("fx.soft_kaleidoscope", {}, "tolerant")
+
+    def test_fx_soft_lensblur(self):
+        self._probe("fx.soft_lensblur", {}, "tolerant")
+
+    def test_fx_soft_lensflare(self):
+        self._probe("fx.soft_lensflare", {}, "tolerant")
+
+    def test_fx_soft_levels(self):
+        self._probe("fx.soft_levels", {}, "tolerant")
+
+    def test_fx_soft_lightglow(self):
+        self._probe("fx.soft_lightglow", {}, "tolerant")
+
+    def test_fx_soft_lightning(self):
+        self._probe("fx.soft_lightning", {}, "tolerant")
+
+    def test_fx_soft_lightsweep(self):
+        self._probe("fx.soft_lightsweep", {}, "tolerant")
+
+    def test_fx_soft_linearrepeat(self):
+        self._probe("fx.soft_linearrepeat", {}, "tolerant")
+
+    def test_fx_soft_linearstreaks(self):
+        self._probe("fx.soft_linearstreaks", {}, "tolerant")
+
+    def test_fx_soft_liquidglass(self):
+        self._probe("fx.soft_liquidglass", {}, "tolerant")
+
+    def test_fx_soft_longshadow(self):
+        self._probe("fx.soft_longshadow", {}, "tolerant")
+
+    def test_fx_soft_lumakey(self):
+        self._probe("fx.soft_lumakey", {}, "tolerant")
+
+    def test_fx_soft_lumastamp(self):
+        self._probe("fx.soft_lumastamp", {}, "tolerant")
+
+    def test_fx_soft_magnifybackground(self):
+        self._probe("fx.soft_magnifybackground", {}, "tolerant")
+
+    def test_fx_soft_maskblur(self):
+        self._probe("fx.soft_maskblur", {}, "tolerant")
+
+    def test_fx_soft_mattechoker(self):
+        self._probe("fx.soft_mattechoker", {}, "tolerant")
+
+    def test_fx_soft_mirror(self):
+        self._probe("fx.soft_mirror", {}, "tolerant")
+
+    def test_fx_soft_mosaic(self):
+        self._probe("fx.soft_mosaic", {}, "tolerant")
+
+    def test_fx_soft_motionblur(self):
+        self._probe("fx.soft_motionblur", {}, "tolerant")
+
+    def test_fx_soft_movealongpath(self):
+        self._probe("fx.soft_movealongpath", {}, "tolerant")
+
+    def test_fx_soft_noise(self):
+        self._probe("fx.soft_noise", {}, "tolerant")
+
+    def test_fx_soft_noisedisplace(self):
+        self._probe("fx.soft_noisedisplace", {}, "tolerant")
+
+    def test_fx_soft_objecttrack(self):
+        self._probe("fx.soft_objecttrack", {}, "tolerant")
+
+    def test_fx_soft_octahedron(self):
+        self._probe("fx.soft_octahedron", {}, "tolerant")
+
+    def test_fx_soft_offset(self):
+        self._probe("fx.soft_offset", {}, "tolerant")
+
+    def test_fx_soft_ominodiffusion(self):
+        self._probe("fx.soft_ominodiffusion", {}, "tolerant")
+
+    def test_fx_soft_ominoglass(self):
+        self._probe("fx.soft_ominoglass", {}, "tolerant")
+
+    def test_fx_soft_oscillate(self):
+        self._probe("fx.soft_oscillate", {}, "tolerant")
+
+    def test_fx_soft_outline(self):
+        self._probe("fx.soft_outline", {}, "tolerant")
+
+    def test_fx_soft_pagecurl(self):
+        self._probe("fx.soft_pagecurl", {}, "tolerant")
+
+    def test_fx_soft_palettemap(self):
+        self._probe("fx.soft_palettemap", {}, "tolerant")
+
+    def test_fx_soft_parenthelper(self):
+        self._probe("fx.soft_parenthelper", {}, "tolerant")
+
+    def test_fx_soft_particles(self):
+        self._probe("fx.soft_particles", {}, "tolerant")
+
+    def test_fx_soft_pixelate(self):
+        self._probe("fx.soft_pixelate", {}, "tolerant")
+
+    def test_fx_soft_pixelsort(self):
+        self._probe("fx.soft_pixelsort", {}, "tolerant")
+
+    def test_fx_soft_pixeltiles(self):
+        self._probe("fx.soft_pixeltiles", {}, "tolerant")
+
+    def test_fx_soft_polar(self):
+        self._probe("fx.soft_polar", {}, "tolerant")
+
+    def test_fx_soft_polardisplacement(self):
+        self._probe("fx.soft_polardisplacement", {}, "tolerant")
+
+    def test_fx_soft_posterize(self):
+        self._probe("fx.soft_posterize", {}, "tolerant")
+
+    def test_fx_soft_pulseopacity(self):
+        self._probe("fx.soft_pulseopacity", {}, "tolerant")
+
+    def test_fx_soft_pulsesize(self):
+        self._probe("fx.soft_pulsesize", {}, "tolerant")
+
+    def test_fx_soft_puppet(self):
+        self._probe("fx.soft_puppet", {}, "tolerant")
+
+    def test_fx_soft_pyramid(self):
+        self._probe("fx.soft_pyramid", {}, "tolerant")
+
+    def test_fx_soft_radialblur(self):
+        self._probe("fx.soft_radialblur", {}, "tolerant")
+
+    def test_fx_soft_radialrays(self):
+        self._probe("fx.soft_radialrays", {}, "tolerant")
+
+    def test_fx_soft_radialrepeat(self):
+        self._probe("fx.soft_radialrepeat", {}, "tolerant")
+
+    def test_fx_soft_radialshadow(self):
+        self._probe("fx.soft_radialshadow", {}, "tolerant")
+
+    def test_fx_soft_radialwipe(self):
+        self._probe("fx.soft_radialwipe", {}, "tolerant")
+
+    def test_fx_soft_randomdisplace(self):
+        self._probe("fx.soft_randomdisplace", {}, "tolerant")
+
+    def test_fx_soft_randomjitter(self):
+        self._probe("fx.soft_randomjitter", {}, "tolerant")
+
+    def test_fx_soft_rasterextrude(self):
+        self._probe("fx.soft_rasterextrude", {}, "tolerant")
+
+    def test_fx_soft_rastertransform(self):
+        self._probe("fx.soft_rastertransform", {}, "tolerant")
+
+    def test_fx_soft_rays(self):
+        self._probe("fx.soft_rays", {}, "tolerant")
+
+    def test_fx_soft_repeat(self):
+        self._probe("fx.soft_repeat", {}, "tolerant")
+
+    def test_fx_soft_repeatalongpath(self):
+        self._probe("fx.soft_repeatalongpath", {}, "tolerant")
+
+    def test_fx_soft_replacecolor(self):
+        self._probe("fx.soft_replacecolor", {}, "tolerant")
+
+    def test_fx_soft_retrodither(self):
+        self._probe("fx.soft_retrodither", {}, "tolerant")
+
+    def test_fx_soft_rgbsplit(self):
+        self._probe("fx.soft_rgbsplit", {}, "tolerant")
+
+    def test_fx_soft_ribbon(self):
+        self._probe("fx.soft_ribbon", {}, "tolerant")
+
+    def test_fx_soft_ring(self):
+        self._probe("fx.soft_ring", {}, "tolerant")
+
+    def test_fx_soft_ripple(self):
+        self._probe("fx.soft_ripple", {}, "tolerant")
+
+    def test_fx_soft_roughenedges(self):
+        self._probe("fx.soft_roughenedges", {}, "tolerant")
+
+    def test_fx_soft_saturationvibrance(self):
+        self._probe("fx.soft_saturationvibrance", {}, "tolerant")
+
+    def test_fx_soft_scaleassist(self):
+        self._probe("fx.soft_scaleassist", {}, "tolerant")
+
+    def test_fx_soft_scanlines(self):
+        self._probe("fx.soft_scanlines", {}, "tolerant")
+
+    def test_fx_soft_scatter3d(self):
+        self._probe("fx.soft_scatter3d", {}, "tolerant")
+
+    def test_fx_soft_scatterfield(self):
+        self._probe("fx.soft_scatterfield", {}, "tolerant")
+
+    def test_fx_soft_scatterrepeat(self):
+        self._probe("fx.soft_scatterrepeat", {}, "tolerant")
+
+    def test_fx_soft_sepia(self):
+        self._probe("fx.soft_sepia", {}, "tolerant")
+
+    def test_fx_soft_sharpen(self):
+        self._probe("fx.soft_sharpen", {}, "tolerant")
+
+    def test_fx_soft_shutterblur(self):
+        self._probe("fx.soft_shutterblur", {}, "tolerant")
+
+    def test_fx_soft_simplestarfield(self):
+        self._probe("fx.soft_simplestarfield", {}, "tolerant")
+
+    def test_fx_soft_smear(self):
+        self._probe("fx.soft_smear", {}, "tolerant")
+
+    def test_fx_soft_smoothbevel(self):
+        self._probe("fx.soft_smoothbevel", {}, "tolerant")
+
+    def test_fx_soft_smoothedges(self):
+        self._probe("fx.soft_smoothedges", {}, "tolerant")
+
+    def test_fx_soft_softglow(self):
+        self._probe("fx.soft_softglow", {}, "tolerant")
+
+    def test_fx_soft_solid(self):
+        self._probe("fx.soft_solid", {}, "tolerant")
+
+    def test_fx_soft_solidmatte(self):
+        self._probe("fx.soft_solidmatte", {}, "tolerant")
+
+    def test_fx_soft_spectralmap(self):
+        self._probe("fx.soft_spectralmap", {}, "tolerant")
+
+    def test_fx_soft_spherize(self):
+        self._probe("fx.soft_spherize", {}, "tolerant")
+
+    def test_fx_soft_spillclean(self):
+        self._probe("fx.soft_spillclean", {}, "tolerant")
+
+    def test_fx_soft_spin(self):
+        self._probe("fx.soft_spin", {}, "tolerant")
+
+    def test_fx_soft_spinstreaks(self):
+        self._probe("fx.soft_spinstreaks", {}, "tolerant")
+
+    def test_fx_soft_splittone(self):
+        self._probe("fx.soft_splittone", {}, "tolerant")
+
+    def test_fx_soft_spotcolor(self):
+        self._probe("fx.soft_spotcolor", {}, "tolerant")
+
+    def test_fx_soft_spritecontroller(self):
+        self._probe("fx.soft_spritecontroller", {}, "tolerant")
+
+    def test_fx_soft_spritecorruption(self):
+        self._probe("fx.soft_spritecorruption", {}, "tolerant")
+
+    def test_fx_soft_squeeze(self):
+        self._probe("fx.soft_squeeze", {}, "tolerant")
+
+    def test_fx_soft_star(self):
+        self._probe("fx.soft_star", {}, "tolerant")
+
+    def test_fx_soft_starfield(self):
+        self._probe("fx.soft_starfield", {}, "tolerant")
+
+    def test_fx_soft_starpolyhedron(self):
+        self._probe("fx.soft_starpolyhedron", {}, "tolerant")
+
+    def test_fx_soft_starprism(self):
+        self._probe("fx.soft_starprism", {}, "tolerant")
+
+    def test_fx_soft_static(self):
+        self._probe("fx.soft_static", {}, "tolerant")
+
+    def test_fx_soft_streakstrips(self):
+        self._probe("fx.soft_streakstrips", {}, "tolerant")
+
+    def test_fx_soft_stretch(self):
+        self._probe("fx.soft_stretch", {}, "tolerant")
+
+    def test_fx_soft_stretchaxis(self):
+        self._probe("fx.soft_stretchaxis", {}, "tolerant")
+
+    def test_fx_soft_stripes(self):
+        self._probe("fx.soft_stripes", {}, "tolerant")
+
+    def test_fx_soft_stroketaper(self):
+        self._probe("fx.soft_stroketaper", {}, "tolerant")
+
+    def test_fx_soft_swing(self):
+        self._probe("fx.soft_swing", {}, "tolerant")
+
+    def test_fx_soft_temperature(self):
+        self._probe("fx.soft_temperature", {}, "tolerant")
+
+    def test_fx_soft_textblips(self):
+        self._probe("fx.soft_textblips", {}, "tolerant")
+
+    def test_fx_soft_textpath(self):
+        self._probe("fx.soft_textpath", {}, "tolerant")
+
+    def test_fx_soft_textphysics(self):
+        self._probe("fx.soft_textphysics", {}, "tolerant")
+
+    def test_fx_soft_textprogress(self):
+        self._probe("fx.soft_textprogress", {}, "tolerant")
+
+    def test_fx_soft_textrandomizer(self):
+        self._probe("fx.soft_textrandomizer", {}, "tolerant")
+
+    def test_fx_soft_textshake(self):
+        self._probe("fx.soft_textshake", {}, "tolerant")
+
+    def test_fx_soft_textspacing(self):
+        self._probe("fx.soft_textspacing", {}, "tolerant")
+
+    def test_fx_soft_texttransform(self):
+        self._probe("fx.soft_texttransform", {}, "tolerant")
+
+    def test_fx_soft_threshold(self):
+        self._probe("fx.soft_threshold", {}, "tolerant")
+
+    def test_fx_soft_tile(self):
+        self._probe("fx.soft_tile", {}, "tolerant")
+
+    def test_fx_soft_tilerotate(self):
+        self._probe("fx.soft_tilerotate", {}, "tolerant")
+
+    def test_fx_soft_tiles(self):
+        self._probe("fx.soft_tiles", {}, "tolerant")
+
+    def test_fx_soft_tileshift(self):
+        self._probe("fx.soft_tileshift", {}, "tolerant")
+
+    def test_fx_soft_timecode(self):
+        self._probe("fx.soft_timecode", {}, "tolerant")
+
+    def test_fx_soft_timequant(self):
+        self._probe("fx.soft_timequant", {}, "tolerant")
+
+    def test_fx_soft_timeslice(self):
+        self._probe("fx.soft_timeslice", {}, "tolerant")
+
+    def test_fx_soft_tint(self):
+        self._probe("fx.soft_tint", {}, "tolerant")
+
+    def test_fx_soft_torus(self):
+        self._probe("fx.soft_torus", {}, "tolerant")
+
+    def test_fx_soft_tunnel(self):
+        self._probe("fx.soft_tunnel", {}, "tolerant")
+
+    def test_fx_soft_turbulence(self):
+        self._probe("fx.soft_turbulence", {}, "tolerant")
+
+    def test_fx_soft_turbulentdisplace(self):
+        self._probe("fx.soft_turbulentdisplace", {}, "tolerant")
+
+    def test_fx_soft_twirl(self):
+        self._probe("fx.soft_twirl", {}, "tolerant")
+
+    def test_fx_soft_unsharpmask(self):
+        self._probe("fx.soft_unsharpmask", {}, "tolerant")
+
+    def test_fx_soft_vaporize(self):
+        self._probe("fx.soft_vaporize", {}, "tolerant")
+
+    def test_fx_soft_vhs(self):
+        self._probe("fx.soft_vhs", {}, "tolerant")
+
+    def test_fx_soft_videofeedback(self):
+        self._probe("fx.soft_videofeedback", {}, "tolerant")
+
+    def test_fx_soft_viewer360(self):
+        self._probe("fx.soft_viewer360", {}, "tolerant")
+
+    def test_fx_soft_vignette(self):
+        self._probe("fx.soft_vignette", {}, "tolerant")
+
+    def test_fx_soft_volumetricclouds(self):
+        self._probe("fx.soft_volumetricclouds", {}, "tolerant")
+
+    def test_fx_soft_voronoicells(self):
+        self._probe("fx.soft_voronoicells", {}, "tolerant")
+
+    def test_fx_soft_vortexblur(self):
+        self._probe("fx.soft_vortexblur", {}, "tolerant")
+
+    def test_fx_soft_warmglow(self):
+        self._probe("fx.soft_warmglow", {}, "tolerant")
+
+    def test_fx_soft_warpblur(self):
+        self._probe("fx.soft_warpblur", {}, "tolerant")
+
+    def test_fx_soft_wavewarp(self):
+        self._probe("fx.soft_wavewarp", {}, "tolerant")
+
+    def test_fx_soft_wipe(self):
+        self._probe("fx.soft_wipe", {}, "tolerant")
+
+    def test_fx_soft_zoomstreaks(self):
+        self._probe("fx.soft_zoomstreaks", {}, "tolerant")
+
+    def test_fx_strong_advancedchromakey(self):
+        self._probe("fx.strong_advancedchromakey", {}, "tolerant")
+
+    def test_fx_strong_ascii(self):
+        self._probe("fx.strong_ascii", {}, "tolerant")
+
+    def test_fx_strong_autoshake(self):
+        self._probe("fx.strong_autoshake", {}, "tolerant")
+
+    def test_fx_strong_backdrop(self):
+        self._probe("fx.strong_backdrop", {}, "tolerant")
+
+    def test_fx_strong_beatblur(self):
+        self._probe("fx.strong_beatblur", {}, "tolerant")
+
+    def test_fx_strong_beatflash(self):
+        self._probe("fx.strong_beatflash", {}, "tolerant")
+
+    def test_fx_strong_beatglitch(self):
+        self._probe("fx.strong_beatglitch", {}, "tolerant")
+
+    def test_fx_strong_beatglow(self):
+        self._probe("fx.strong_beatglow", {}, "tolerant")
+
+    def test_fx_strong_beatpulse(self):
+        self._probe("fx.strong_beatpulse", {}, "tolerant")
+
+    def test_fx_strong_beatrgbsplit(self):
+        self._probe("fx.strong_beatrgbsplit", {}, "tolerant")
+
+    def test_fx_strong_beatrotate(self):
+        self._probe("fx.strong_beatrotate", {}, "tolerant")
+
+    def test_fx_strong_beatshake(self):
+        self._probe("fx.strong_beatshake", {}, "tolerant")
+
+    def test_fx_strong_beatzoom(self):
+        self._probe("fx.strong_beatzoom", {}, "tolerant")
+
+    def test_fx_strong_bend(self):
+        self._probe("fx.strong_bend", {}, "tolerant")
+
+    def test_fx_strong_bitwisecorruption(self):
+        self._probe("fx.strong_bitwisecorruption", {}, "tolerant")
+
+    def test_fx_strong_blink(self):
+        self._probe("fx.strong_blink", {}, "tolerant")
+
+    def test_fx_strong_blockdissolve(self):
+        self._probe("fx.strong_blockdissolve", {}, "tolerant")
+
+    def test_fx_strong_blocknoise(self):
+        self._probe("fx.strong_blocknoise", {}, "tolerant")
+
+    def test_fx_strong_blur(self):
+        self._probe("fx.strong_blur", {}, "tolerant")
+
+    def test_fx_strong_box(self):
+        self._probe("fx.strong_box", {}, "tolerant")
+
+    def test_fx_strong_boxblur(self):
+        self._probe("fx.strong_boxblur", {}, "tolerant")
+
+    def test_fx_strong_brightnesscontrast(self):
+        self._probe("fx.strong_brightnesscontrast", {}, "tolerant")
+
+    def test_fx_strong_brokenglass(self):
+        self._probe("fx.strong_brokenglass", {}, "tolerant")
+
+    def test_fx_strong_bulge(self):
+        self._probe("fx.strong_bulge", {}, "tolerant")
+
+    def test_fx_strong_bumpmap(self):
+        self._probe("fx.strong_bumpmap", {}, "tolerant")
+
+    def test_fx_strong_bumpmap2(self):
+        self._probe("fx.strong_bumpmap2", {}, "tolerant")
+
+    def test_fx_strong_cartoon(self):
+        self._probe("fx.strong_cartoon", {}, "tolerant")
+
+    def test_fx_strong_channelmixer(self):
+        self._probe("fx.strong_channelmixer", {}, "tolerant")
+
+    def test_fx_strong_checker(self):
+        self._probe("fx.strong_checker", {}, "tolerant")
+
+    def test_fx_strong_chromakey(self):
+        self._probe("fx.strong_chromakey", {}, "tolerant")
+
+    def test_fx_strong_chromaticzoomblur(self):
+        self._probe("fx.strong_chromaticzoomblur", {}, "tolerant")
+
+    def test_fx_strong_circularripple(self):
+        self._probe("fx.strong_circularripple", {}, "tolerant")
+
+    def test_fx_strong_clouds(self):
+        self._probe("fx.strong_clouds", {}, "tolerant")
+
+    def test_fx_strong_cmykhalftone(self):
+        self._probe("fx.strong_cmykhalftone", {}, "tolerant")
+
+    def test_fx_strong_codedisintegration(self):
+        self._probe("fx.strong_codedisintegration", {}, "tolerant")
+
+    def test_fx_strong_collider2d(self):
+        self._probe("fx.strong_collider2d", {}, "tolerant")
+
+    def test_fx_strong_coloradjust(self):
+        self._probe("fx.strong_coloradjust", {}, "tolerant")
+
+    def test_fx_strong_colorbalance(self):
+        self._probe("fx.strong_colorbalance", {}, "tolerant")
+
+    def test_fx_strong_colorize(self):
+        self._probe("fx.strong_colorize", {}, "tolerant")
+
+    def test_fx_strong_colorwheels(self):
+        self._probe("fx.strong_colorwheels", {}, "tolerant")
+
+    def test_fx_strong_contourgradient(self):
+        self._probe("fx.strong_contourgradient", {}, "tolerant")
+
+    def test_fx_strong_contourlines(self):
+        self._probe("fx.strong_contourlines", {}, "tolerant")
+
+    def test_fx_strong_contourstrips(self):
+        self._probe("fx.strong_contourstrips", {}, "tolerant")
+
+    def test_fx_strong_countupdown(self):
+        self._probe("fx.strong_countupdown", {}, "tolerant")
+
+    def test_fx_strong_crop(self):
+        self._probe("fx.strong_crop", {}, "tolerant")
+
+    def test_fx_strong_cross(self):
+        self._probe("fx.strong_cross", {}, "tolerant")
+
+    def test_fx_strong_cube(self):
+        self._probe("fx.strong_cube", {}, "tolerant")
+
+    def test_fx_strong_curl(self):
+        self._probe("fx.strong_curl", {}, "tolerant")
+
+    def test_fx_strong_cylinder(self):
+        self._probe("fx.strong_cylinder", {}, "tolerant")
+
+    def test_fx_strong_darkglow(self):
+        self._probe("fx.strong_darkglow", {}, "tolerant")
+
+    def test_fx_strong_datamosh(self):
+        self._probe("fx.strong_datamosh", {}, "tolerant")
+
+    def test_fx_strong_deepglow(self):
+        self._probe("fx.strong_deepglow", {}, "tolerant")
+
+    def test_fx_strong_denoise(self):
+        self._probe("fx.strong_denoise", {}, "tolerant")
+
+    def test_fx_strong_difference(self):
+        self._probe("fx.strong_difference", {}, "tolerant")
+
+    def test_fx_strong_differencematte(self):
+        self._probe("fx.strong_differencematte", {}, "tolerant")
+
+    def test_fx_strong_directionalblur(self):
+        self._probe("fx.strong_directionalblur", {}, "tolerant")
+
+    def test_fx_strong_dissolve(self):
+        self._probe("fx.strong_dissolve", {}, "tolerant")
+
+    def test_fx_strong_dots(self):
+        self._probe("fx.strong_dots", {}, "tolerant")
+
+    def test_fx_strong_drawingprogress(self):
+        self._probe("fx.strong_drawingprogress", {}, "tolerant")
+
+    def test_fx_strong_dropshadow(self):
+        self._probe("fx.strong_dropshadow", {}, "tolerant")
+
+    def test_fx_strong_duotone(self):
+        self._probe("fx.strong_duotone", {}, "tolerant")
+
+    def test_fx_strong_echo(self):
+        self._probe("fx.strong_echo", {}, "tolerant")
+
+    def test_fx_strong_edgedetect(self):
+        self._probe("fx.strong_edgedetect", {}, "tolerant")
+
+    def test_fx_strong_edgeglow(self):
+        self._probe("fx.strong_edgeglow", {}, "tolerant")
+
+    def test_fx_strong_electricedges(self):
+        self._probe("fx.strong_electricedges", {}, "tolerant")
+
+    def test_fx_strong_ellipsoid(self):
+        self._probe("fx.strong_ellipsoid", {}, "tolerant")
+
+    def test_fx_strong_emboss(self):
+        self._probe("fx.strong_emboss", {}, "tolerant")
+
+    def test_fx_strong_energybeam(self):
+        self._probe("fx.strong_energybeam", {}, "tolerant")
+
+    def test_fx_strong_exposure(self):
+        self._probe("fx.strong_exposure", {}, "tolerant")
+
+    def test_fx_strong_facetrack(self):
+        self._probe("fx.strong_facetrack", {}, "tolerant")
+
+    def test_fx_strong_fade(self):
+        self._probe("fx.strong_fade", {}, "tolerant")
+
+    def test_fx_strong_feather(self):
+        self._probe("fx.strong_feather", {}, "tolerant")
+
+    def test_fx_strong_fillbehind(self):
+        self._probe("fx.strong_fillbehind", {}, "tolerant")
+
+    def test_fx_strong_filmgrain(self):
+        self._probe("fx.strong_filmgrain", {}, "tolerant")
+
+    def test_fx_strong_flicker(self):
+        self._probe("fx.strong_flicker", {}, "tolerant")
+
+    def test_fx_strong_flip(self):
+        self._probe("fx.strong_flip", {}, "tolerant")
+
+    def test_fx_strong_fontweight(self):
+        self._probe("fx.strong_fontweight", {}, "tolerant")
+
+    def test_fx_strong_fourcolor(self):
+        self._probe("fx.strong_fourcolor", {}, "tolerant")
+
+    def test_fx_strong_fractalridges(self):
+        self._probe("fx.strong_fractalridges", {}, "tolerant")
+
+    def test_fx_strong_fractalwarp(self):
+        self._probe("fx.strong_fractalwarp", {}, "tolerant")
+
+    def test_fx_strong_fracture3d(self):
+        self._probe("fx.strong_fracture3d", {}, "tolerant")
+
+    def test_fx_strong_fringeclean(self):
+        self._probe("fx.strong_fringeclean", {}, "tolerant")
+
+    def test_fx_strong_gaussianblur(self):
+        self._probe("fx.strong_gaussianblur", {}, "tolerant")
+
+    def test_fx_strong_glass(self):
+        self._probe("fx.strong_glass", {}, "tolerant")
+
+    def test_fx_strong_glitch(self):
+        self._probe("fx.strong_glitch", {}, "tolerant")
+
+    def test_fx_strong_glow(self):
+        self._probe("fx.strong_glow", {}, "tolerant")
+
+    def test_fx_strong_glowscan(self):
+        self._probe("fx.strong_glowscan", {}, "tolerant")
+
+    def test_fx_strong_gradientmap(self):
+        self._probe("fx.strong_gradientmap", {}, "tolerant")
+
+    def test_fx_strong_gradientoverlay(self):
+        self._probe("fx.strong_gradientoverlay", {}, "tolerant")
+
+    def test_fx_strong_grid(self):
+        self._probe("fx.strong_grid", {}, "tolerant")
+
+    def test_fx_strong_gridrepeat(self):
+        self._probe("fx.strong_gridrepeat", {}, "tolerant")
+
+    def test_fx_strong_grunge(self):
+        self._probe("fx.strong_grunge", {}, "tolerant")
+
+    def test_fx_strong_halftone(self):
+        self._probe("fx.strong_halftone", {}, "tolerant")
+
+    def test_fx_strong_halftonelines(self):
+        self._probe("fx.strong_halftonelines", {}, "tolerant")
+
+    def test_fx_strong_heart(self):
+        self._probe("fx.strong_heart", {}, "tolerant")
+
+    def test_fx_strong_hexagontilerotate(self):
+        self._probe("fx.strong_hexagontilerotate", {}, "tolerant")
+
+    def test_fx_strong_hexagontileshift(self):
+        self._probe("fx.strong_hexagontileshift", {}, "tolerant")
+
+    def test_fx_strong_hexagontiling(self):
+        self._probe("fx.strong_hexagontiling", {}, "tolerant")
+
+    def test_fx_strong_hexgrid(self):
+        self._probe("fx.strong_hexgrid", {}, "tolerant")
+
+    def test_fx_strong_hexprism(self):
+        self._probe("fx.strong_hexprism", {}, "tolerant")
+
+    def test_fx_strong_highlightshadow(self):
+        self._probe("fx.strong_highlightshadow", {}, "tolerant")
+
+    def test_fx_strong_hollowbox(self):
+        self._probe("fx.strong_hollowbox", {}, "tolerant")
+
+    def test_fx_strong_hsl(self):
+        self._probe("fx.strong_hsl", {}, "tolerant")
+
+    def test_fx_strong_huesaturation(self):
+        self._probe("fx.strong_huesaturation", {}, "tolerant")
+
+    def test_fx_strong_innerblur(self):
+        self._probe("fx.strong_innerblur", {}, "tolerant")
+
+    def test_fx_strong_innerbulge(self):
+        self._probe("fx.strong_innerbulge", {}, "tolerant")
+
+    def test_fx_strong_innerglow(self):
+        self._probe("fx.strong_innerglow", {}, "tolerant")
+
+    def test_fx_strong_invert(self):
+        self._probe("fx.strong_invert", {}, "tolerant")
+
+    def test_fx_strong_iridescence(self):
+        self._probe("fx.strong_iridescence", {}, "tolerant")
+
+    def test_fx_strong_kaleidoscope(self):
+        self._probe("fx.strong_kaleidoscope", {}, "tolerant")
+
+    def test_fx_strong_lensblur(self):
+        self._probe("fx.strong_lensblur", {}, "tolerant")
+
+    def test_fx_strong_lensflare(self):
+        self._probe("fx.strong_lensflare", {}, "tolerant")
+
+    def test_fx_strong_levels(self):
+        self._probe("fx.strong_levels", {}, "tolerant")
+
+    def test_fx_strong_lightglow(self):
+        self._probe("fx.strong_lightglow", {}, "tolerant")
+
+    def test_fx_strong_lightning(self):
+        self._probe("fx.strong_lightning", {}, "tolerant")
+
+    def test_fx_strong_lightsweep(self):
+        self._probe("fx.strong_lightsweep", {}, "tolerant")
+
+    def test_fx_strong_linearrepeat(self):
+        self._probe("fx.strong_linearrepeat", {}, "tolerant")
+
+    def test_fx_strong_linearstreaks(self):
+        self._probe("fx.strong_linearstreaks", {}, "tolerant")
+
+    def test_fx_strong_liquidglass(self):
+        self._probe("fx.strong_liquidglass", {}, "tolerant")
+
+    def test_fx_strong_longshadow(self):
+        self._probe("fx.strong_longshadow", {}, "tolerant")
+
+    def test_fx_strong_lumakey(self):
+        self._probe("fx.strong_lumakey", {}, "tolerant")
+
+    def test_fx_strong_lumastamp(self):
+        self._probe("fx.strong_lumastamp", {}, "tolerant")
+
+    def test_fx_strong_magnifybackground(self):
+        self._probe("fx.strong_magnifybackground", {}, "tolerant")
+
+    def test_fx_strong_maskblur(self):
+        self._probe("fx.strong_maskblur", {}, "tolerant")
+
+    def test_fx_strong_mattechoker(self):
+        self._probe("fx.strong_mattechoker", {}, "tolerant")
+
+    def test_fx_strong_mirror(self):
+        self._probe("fx.strong_mirror", {}, "tolerant")
+
+    def test_fx_strong_mosaic(self):
+        self._probe("fx.strong_mosaic", {}, "tolerant")
+
+    def test_fx_strong_motionblur(self):
+        self._probe("fx.strong_motionblur", {}, "tolerant")
+
+    def test_fx_strong_movealongpath(self):
+        self._probe("fx.strong_movealongpath", {}, "tolerant")
+
+    def test_fx_strong_noise(self):
+        self._probe("fx.strong_noise", {}, "tolerant")
+
+    def test_fx_strong_noisedisplace(self):
+        self._probe("fx.strong_noisedisplace", {}, "tolerant")
+
+    def test_fx_strong_objecttrack(self):
+        self._probe("fx.strong_objecttrack", {}, "tolerant")
+
+    def test_fx_strong_octahedron(self):
+        self._probe("fx.strong_octahedron", {}, "tolerant")
+
+    def test_fx_strong_offset(self):
+        self._probe("fx.strong_offset", {}, "tolerant")
+
+    def test_fx_strong_ominodiffusion(self):
+        self._probe("fx.strong_ominodiffusion", {}, "tolerant")
+
+    def test_fx_strong_ominoglass(self):
+        self._probe("fx.strong_ominoglass", {}, "tolerant")
+
+    def test_fx_strong_oscillate(self):
+        self._probe("fx.strong_oscillate", {}, "tolerant")
+
+    def test_fx_strong_outline(self):
+        self._probe("fx.strong_outline", {}, "tolerant")
+
+    def test_fx_strong_pagecurl(self):
+        self._probe("fx.strong_pagecurl", {}, "tolerant")
+
+    def test_fx_strong_palettemap(self):
+        self._probe("fx.strong_palettemap", {}, "tolerant")
+
+    def test_fx_strong_parenthelper(self):
+        self._probe("fx.strong_parenthelper", {}, "tolerant")
+
+    def test_fx_strong_particles(self):
+        self._probe("fx.strong_particles", {}, "tolerant")
+
+    def test_fx_strong_pixelate(self):
+        self._probe("fx.strong_pixelate", {}, "tolerant")
+
+    def test_fx_strong_pixelsort(self):
+        self._probe("fx.strong_pixelsort", {}, "tolerant")
+
+    def test_fx_strong_pixeltiles(self):
+        self._probe("fx.strong_pixeltiles", {}, "tolerant")
+
+    def test_fx_strong_polar(self):
+        self._probe("fx.strong_polar", {}, "tolerant")
+
+    def test_fx_strong_polardisplacement(self):
+        self._probe("fx.strong_polardisplacement", {}, "tolerant")
+
+    def test_fx_strong_posterize(self):
+        self._probe("fx.strong_posterize", {}, "tolerant")
+
+    def test_fx_strong_pulseopacity(self):
+        self._probe("fx.strong_pulseopacity", {}, "tolerant")
+
+    def test_fx_strong_pulsesize(self):
+        self._probe("fx.strong_pulsesize", {}, "tolerant")
+
+    def test_fx_strong_puppet(self):
+        self._probe("fx.strong_puppet", {}, "tolerant")
+
+    def test_fx_strong_pyramid(self):
+        self._probe("fx.strong_pyramid", {}, "tolerant")
+
+    def test_fx_strong_radialblur(self):
+        self._probe("fx.strong_radialblur", {}, "tolerant")
+
+    def test_fx_strong_radialrays(self):
+        self._probe("fx.strong_radialrays", {}, "tolerant")
+
+    def test_fx_strong_radialrepeat(self):
+        self._probe("fx.strong_radialrepeat", {}, "tolerant")
+
+    def test_fx_strong_radialshadow(self):
+        self._probe("fx.strong_radialshadow", {}, "tolerant")
+
+    def test_fx_strong_radialwipe(self):
+        self._probe("fx.strong_radialwipe", {}, "tolerant")
+
+    def test_fx_strong_randomdisplace(self):
+        self._probe("fx.strong_randomdisplace", {}, "tolerant")
+
+    def test_fx_strong_randomjitter(self):
+        self._probe("fx.strong_randomjitter", {}, "tolerant")
+
+    def test_fx_strong_rasterextrude(self):
+        self._probe("fx.strong_rasterextrude", {}, "tolerant")
+
+    def test_fx_strong_rastertransform(self):
+        self._probe("fx.strong_rastertransform", {}, "tolerant")
+
+    def test_fx_strong_rays(self):
+        self._probe("fx.strong_rays", {}, "tolerant")
+
+    def test_fx_strong_repeat(self):
+        self._probe("fx.strong_repeat", {}, "tolerant")
+
+    def test_fx_strong_repeatalongpath(self):
+        self._probe("fx.strong_repeatalongpath", {}, "tolerant")
+
+    def test_fx_strong_replacecolor(self):
+        self._probe("fx.strong_replacecolor", {}, "tolerant")
+
+    def test_fx_strong_retrodither(self):
+        self._probe("fx.strong_retrodither", {}, "tolerant")
+
+    def test_fx_strong_rgbsplit(self):
+        self._probe("fx.strong_rgbsplit", {}, "tolerant")
+
+    def test_fx_strong_ribbon(self):
+        self._probe("fx.strong_ribbon", {}, "tolerant")
+
+    def test_fx_strong_ring(self):
+        self._probe("fx.strong_ring", {}, "tolerant")
+
+    def test_fx_strong_ripple(self):
+        self._probe("fx.strong_ripple", {}, "tolerant")
+
+    def test_fx_strong_roughenedges(self):
+        self._probe("fx.strong_roughenedges", {}, "tolerant")
+
+    def test_fx_strong_saturationvibrance(self):
+        self._probe("fx.strong_saturationvibrance", {}, "tolerant")
+
+    def test_fx_strong_scaleassist(self):
+        self._probe("fx.strong_scaleassist", {}, "tolerant")
+
+    def test_fx_strong_scanlines(self):
+        self._probe("fx.strong_scanlines", {}, "tolerant")
+
+    def test_fx_strong_scatter3d(self):
+        self._probe("fx.strong_scatter3d", {}, "tolerant")
+
+    def test_fx_strong_scatterfield(self):
+        self._probe("fx.strong_scatterfield", {}, "tolerant")
+
+    def test_fx_strong_scatterrepeat(self):
+        self._probe("fx.strong_scatterrepeat", {}, "tolerant")
+
+    def test_fx_strong_sepia(self):
+        self._probe("fx.strong_sepia", {}, "tolerant")
+
+    def test_fx_strong_sharpen(self):
+        self._probe("fx.strong_sharpen", {}, "tolerant")
+
+    def test_fx_strong_shutterblur(self):
+        self._probe("fx.strong_shutterblur", {}, "tolerant")
+
+    def test_fx_strong_simplestarfield(self):
+        self._probe("fx.strong_simplestarfield", {}, "tolerant")
+
+    def test_fx_strong_smear(self):
+        self._probe("fx.strong_smear", {}, "tolerant")
+
+    def test_fx_strong_smoothbevel(self):
+        self._probe("fx.strong_smoothbevel", {}, "tolerant")
+
+    def test_fx_strong_smoothedges(self):
+        self._probe("fx.strong_smoothedges", {}, "tolerant")
+
+    def test_fx_strong_softglow(self):
+        self._probe("fx.strong_softglow", {}, "tolerant")
+
+    def test_fx_strong_solid(self):
+        self._probe("fx.strong_solid", {}, "tolerant")
+
+    def test_fx_strong_solidmatte(self):
+        self._probe("fx.strong_solidmatte", {}, "tolerant")
+
+    def test_fx_strong_spectralmap(self):
+        self._probe("fx.strong_spectralmap", {}, "tolerant")
+
+    def test_fx_strong_spherize(self):
+        self._probe("fx.strong_spherize", {}, "tolerant")
+
+    def test_fx_strong_spillclean(self):
+        self._probe("fx.strong_spillclean", {}, "tolerant")
+
+    def test_fx_strong_spin(self):
+        self._probe("fx.strong_spin", {}, "tolerant")
+
+    def test_fx_strong_spinstreaks(self):
+        self._probe("fx.strong_spinstreaks", {}, "tolerant")
+
+    def test_fx_strong_splittone(self):
+        self._probe("fx.strong_splittone", {}, "tolerant")
+
+    def test_fx_strong_spotcolor(self):
+        self._probe("fx.strong_spotcolor", {}, "tolerant")
+
+    def test_fx_strong_spritecontroller(self):
+        self._probe("fx.strong_spritecontroller", {}, "tolerant")
+
+    def test_fx_strong_spritecorruption(self):
+        self._probe("fx.strong_spritecorruption", {}, "tolerant")
+
+    def test_fx_strong_squeeze(self):
+        self._probe("fx.strong_squeeze", {}, "tolerant")
+
+    def test_fx_strong_star(self):
+        self._probe("fx.strong_star", {}, "tolerant")
+
+    def test_fx_strong_starfield(self):
+        self._probe("fx.strong_starfield", {}, "tolerant")
+
+    def test_fx_strong_starpolyhedron(self):
+        self._probe("fx.strong_starpolyhedron", {}, "tolerant")
+
+    def test_fx_strong_starprism(self):
+        self._probe("fx.strong_starprism", {}, "tolerant")
+
+    def test_fx_strong_static(self):
+        self._probe("fx.strong_static", {}, "tolerant")
+
+    def test_fx_strong_streakstrips(self):
+        self._probe("fx.strong_streakstrips", {}, "tolerant")
+
+    def test_fx_strong_stretch(self):
+        self._probe("fx.strong_stretch", {}, "tolerant")
+
+    def test_fx_strong_stretchaxis(self):
+        self._probe("fx.strong_stretchaxis", {}, "tolerant")
+
+    def test_fx_strong_stripes(self):
+        self._probe("fx.strong_stripes", {}, "tolerant")
+
+    def test_fx_strong_stroketaper(self):
+        self._probe("fx.strong_stroketaper", {}, "tolerant")
+
+    def test_fx_strong_swing(self):
+        self._probe("fx.strong_swing", {}, "tolerant")
+
+    def test_fx_strong_temperature(self):
+        self._probe("fx.strong_temperature", {}, "tolerant")
+
+    def test_fx_strong_textblips(self):
+        self._probe("fx.strong_textblips", {}, "tolerant")
+
+    def test_fx_strong_textpath(self):
+        self._probe("fx.strong_textpath", {}, "tolerant")
+
+    def test_fx_strong_textphysics(self):
+        self._probe("fx.strong_textphysics", {}, "tolerant")
+
+    def test_fx_strong_textprogress(self):
+        self._probe("fx.strong_textprogress", {}, "tolerant")
+
+    def test_fx_strong_textrandomizer(self):
+        self._probe("fx.strong_textrandomizer", {}, "tolerant")
+
+    def test_fx_strong_textshake(self):
+        self._probe("fx.strong_textshake", {}, "tolerant")
+
+    def test_fx_strong_textspacing(self):
+        self._probe("fx.strong_textspacing", {}, "tolerant")
+
+    def test_fx_strong_texttransform(self):
+        self._probe("fx.strong_texttransform", {}, "tolerant")
+
+    def test_fx_strong_threshold(self):
+        self._probe("fx.strong_threshold", {}, "tolerant")
+
+    def test_fx_strong_tile(self):
+        self._probe("fx.strong_tile", {}, "tolerant")
+
+    def test_fx_strong_tilerotate(self):
+        self._probe("fx.strong_tilerotate", {}, "tolerant")
+
+    def test_fx_strong_tiles(self):
+        self._probe("fx.strong_tiles", {}, "tolerant")
+
+    def test_fx_strong_tileshift(self):
+        self._probe("fx.strong_tileshift", {}, "tolerant")
+
+    def test_fx_strong_timecode(self):
+        self._probe("fx.strong_timecode", {}, "tolerant")
+
+    def test_fx_strong_timequant(self):
+        self._probe("fx.strong_timequant", {}, "tolerant")
+
+    def test_fx_strong_timeslice(self):
+        self._probe("fx.strong_timeslice", {}, "tolerant")
+
+    def test_fx_strong_tint(self):
+        self._probe("fx.strong_tint", {}, "tolerant")
+
+    def test_fx_strong_torus(self):
+        self._probe("fx.strong_torus", {}, "tolerant")
+
+    def test_fx_strong_tunnel(self):
+        self._probe("fx.strong_tunnel", {}, "tolerant")
+
+    def test_fx_strong_turbulence(self):
+        self._probe("fx.strong_turbulence", {}, "tolerant")
+
+    def test_fx_strong_turbulentdisplace(self):
+        self._probe("fx.strong_turbulentdisplace", {}, "tolerant")
+
+    def test_fx_strong_twirl(self):
+        self._probe("fx.strong_twirl", {}, "tolerant")
+
+    def test_fx_strong_unsharpmask(self):
+        self._probe("fx.strong_unsharpmask", {}, "tolerant")
+
+    def test_fx_strong_vaporize(self):
+        self._probe("fx.strong_vaporize", {}, "tolerant")
+
+    def test_fx_strong_vhs(self):
+        self._probe("fx.strong_vhs", {}, "tolerant")
+
+    def test_fx_strong_videofeedback(self):
+        self._probe("fx.strong_videofeedback", {}, "tolerant")
+
+    def test_fx_strong_viewer360(self):
+        self._probe("fx.strong_viewer360", {}, "tolerant")
+
+    def test_fx_strong_vignette(self):
+        self._probe("fx.strong_vignette", {}, "tolerant")
+
+    def test_fx_strong_volumetricclouds(self):
+        self._probe("fx.strong_volumetricclouds", {}, "tolerant")
+
+    def test_fx_strong_voronoicells(self):
+        self._probe("fx.strong_voronoicells", {}, "tolerant")
+
+    def test_fx_strong_vortexblur(self):
+        self._probe("fx.strong_vortexblur", {}, "tolerant")
+
+    def test_fx_strong_warmglow(self):
+        self._probe("fx.strong_warmglow", {}, "tolerant")
+
+    def test_fx_strong_warpblur(self):
+        self._probe("fx.strong_warpblur", {}, "tolerant")
+
+    def test_fx_strong_wavewarp(self):
+        self._probe("fx.strong_wavewarp", {}, "tolerant")
+
+    def test_fx_strong_wipe(self):
+        self._probe("fx.strong_wipe", {}, "tolerant")
+
+    def test_fx_strong_zoomstreaks(self):
+        self._probe("fx.strong_zoomstreaks", {}, "tolerant")
+
+    def test_grade_bleach(self):
+        self._probe("grade.bleach", {}, "tolerant")
+
+    def test_grade_bleach_max(self):
+        self._probe("grade.bleach_max", {}, "tolerant")
+
+    def test_grade_bleach_soft(self):
+        self._probe("grade.bleach_soft", {}, "tolerant")
+
+    def test_grade_bright(self):
+        self._probe("grade.bright", {}, "tolerant")
+
+    def test_grade_bright_max(self):
+        self._probe("grade.bright_max", {}, "tolerant")
+
+    def test_grade_bright_soft(self):
+        self._probe("grade.bright_soft", {}, "tolerant")
+
+    def test_grade_chrome(self):
+        self._probe("grade.chrome", {}, "tolerant")
+
+    def test_grade_chrome_max(self):
+        self._probe("grade.chrome_max", {}, "tolerant")
+
+    def test_grade_chrome_soft(self):
+        self._probe("grade.chrome_soft", {}, "tolerant")
+
+    def test_grade_cool(self):
+        self._probe("grade.cool", {}, "tolerant")
+
+    def test_grade_cool_max(self):
+        self._probe("grade.cool_max", {}, "tolerant")
+
+    def test_grade_cool_soft(self):
+        self._probe("grade.cool_soft", {}, "tolerant")
+
+    def test_grade_dark(self):
+        self._probe("grade.dark", {}, "tolerant")
+
+    def test_grade_dark_max(self):
+        self._probe("grade.dark_max", {}, "tolerant")
+
+    def test_grade_dark_soft(self):
+        self._probe("grade.dark_soft", {}, "tolerant")
+
+    def test_grade_dreamy(self):
+        self._probe("grade.dreamy", {}, "tolerant")
+
+    def test_grade_dreamy_max(self):
+        self._probe("grade.dreamy_max", {}, "tolerant")
+
+    def test_grade_dreamy_soft(self):
+        self._probe("grade.dreamy_soft", {}, "tolerant")
+
+    def test_grade_dusk(self):
+        self._probe("grade.dusk", {}, "tolerant")
+
+    def test_grade_dusk_max(self):
+        self._probe("grade.dusk_max", {}, "tolerant")
+
+    def test_grade_dusk_soft(self):
+        self._probe("grade.dusk_soft", {}, "tolerant")
+
+    def test_grade_faded(self):
+        self._probe("grade.faded", {}, "tolerant")
+
+    def test_grade_faded_max(self):
+        self._probe("grade.faded_max", {}, "tolerant")
+
+    def test_grade_faded_soft(self):
+        self._probe("grade.faded_soft", {}, "tolerant")
+
+    def test_grade_forest(self):
+        self._probe("grade.forest", {}, "tolerant")
+
+    def test_grade_forest_max(self):
+        self._probe("grade.forest_max", {}, "tolerant")
+
+    def test_grade_forest_soft(self):
+        self._probe("grade.forest_soft", {}, "tolerant")
+
+    def test_grade_golden(self):
+        self._probe("grade.golden", {}, "tolerant")
+
+    def test_grade_golden_max(self):
+        self._probe("grade.golden_max", {}, "tolerant")
+
+    def test_grade_golden_soft(self):
+        self._probe("grade.golden_soft", {}, "tolerant")
+
+    def test_grade_harsh(self):
+        self._probe("grade.harsh", {}, "tolerant")
+
+    def test_grade_harsh_max(self):
+        self._probe("grade.harsh_max", {}, "tolerant")
+
+    def test_grade_harsh_soft(self):
+        self._probe("grade.harsh_soft", {}, "tolerant")
+
+    def test_grade_invert(self):
+        self._probe("grade.invert", {}, "tolerant")
+
+    def test_grade_invert_max(self):
+        self._probe("grade.invert_max", {}, "tolerant")
+
+    def test_grade_invert_soft(self):
+        self._probe("grade.invert_soft", {}, "tolerant")
+
+    def test_grade_invert_vivid(self):
+        self._probe("grade.invert_vivid", {}, "tolerant")
+
+    def test_grade_invert_vivid_max(self):
+        self._probe("grade.invert_vivid_max", {}, "tolerant")
+
+    def test_grade_invert_vivid_soft(self):
+        self._probe("grade.invert_vivid_soft", {}, "tolerant")
+
+    def test_grade_mono(self):
+        self._probe("grade.mono", {}, "tolerant")
+
+    def test_grade_mono_max(self):
+        self._probe("grade.mono_max", {}, "tolerant")
+
+    def test_grade_mono_soft(self):
+        self._probe("grade.mono_soft", {}, "tolerant")
+
+    def test_grade_muted(self):
+        self._probe("grade.muted", {}, "tolerant")
+
+    def test_grade_muted_max(self):
+        self._probe("grade.muted_max", {}, "tolerant")
+
+    def test_grade_muted_soft(self):
+        self._probe("grade.muted_soft", {}, "tolerant")
+
+    def test_grade_neon(self):
+        self._probe("grade.neon", {}, "tolerant")
+
+    def test_grade_neon_max(self):
+        self._probe("grade.neon_max", {}, "tolerant")
+
+    def test_grade_neon_soft(self):
+        self._probe("grade.neon_soft", {}, "tolerant")
+
+    def test_grade_noir(self):
+        self._probe("grade.noir", {}, "tolerant")
+
+    def test_grade_noir_max(self):
+        self._probe("grade.noir_max", {}, "tolerant")
+
+    def test_grade_noir_soft(self):
+        self._probe("grade.noir_soft", {}, "tolerant")
+
+    def test_grade_pastel(self):
+        self._probe("grade.pastel", {}, "tolerant")
+
+    def test_grade_pastel_max(self):
+        self._probe("grade.pastel_max", {}, "tolerant")
+
+    def test_grade_pastel_soft(self):
+        self._probe("grade.pastel_soft", {}, "tolerant")
+
+    def test_grade_punchy(self):
+        self._probe("grade.punchy", {}, "tolerant")
+
+    def test_grade_punchy_max(self):
+        self._probe("grade.punchy_max", {}, "tolerant")
+
+    def test_grade_punchy_soft(self):
+        self._probe("grade.punchy_soft", {}, "tolerant")
+
+    def test_grade_sepia(self):
+        self._probe("grade.sepia", {}, "tolerant")
+
+    def test_grade_sepia_max(self):
+        self._probe("grade.sepia_max", {}, "tolerant")
+
+    def test_grade_sepia_soft(self):
+        self._probe("grade.sepia_soft", {}, "tolerant")
+
+    def test_grade_soft(self):
+        self._probe("grade.soft", {}, "tolerant")
+
+    def test_grade_soft_max(self):
+        self._probe("grade.soft_max", {}, "tolerant")
+
+    def test_grade_soft_soft(self):
+        self._probe("grade.soft_soft", {}, "tolerant")
+
+    def test_grade_vintage(self):
+        self._probe("grade.vintage", {}, "tolerant")
+
+    def test_grade_vintage_max(self):
+        self._probe("grade.vintage_max", {}, "tolerant")
+
+    def test_grade_vintage_soft(self):
+        self._probe("grade.vintage_soft", {}, "tolerant")
+
+    def test_grade_vivid(self):
+        self._probe("grade.vivid", {}, "tolerant")
+
+    def test_grade_vivid_max(self):
+        self._probe("grade.vivid_max", {}, "tolerant")
+
+    def test_grade_vivid_soft(self):
+        self._probe("grade.vivid_soft", {}, "tolerant")
+
+    def test_grade_warm(self):
+        self._probe("grade.warm", {}, "tolerant")
+
+    def test_grade_warm_max(self):
+        self._probe("grade.warm_max", {}, "tolerant")
+
+    def test_grade_warm_soft(self):
+        self._probe("grade.warm_soft", {}, "tolerant")
+
+    def test_img_autocontrast_0(self):
+        self._probe("img.autocontrast_0", {}, "tolerant")
+
+    def test_img_autocontrast_1(self):
+        self._probe("img.autocontrast_1", {}, "tolerant")
+
+    def test_img_autocontrast_5(self):
+        self._probe("img.autocontrast_5", {}, "tolerant")
+
+    def test_img_blur_1(self):
+        self._probe("img.blur_1", {}, "tolerant")
+
+    def test_img_blur_16(self):
+        self._probe("img.blur_16", {}, "tolerant")
+
+    def test_img_blur_2(self):
+        self._probe("img.blur_2", {}, "tolerant")
+
+    def test_img_blur_4(self):
+        self._probe("img.blur_4", {}, "tolerant")
+
+    def test_img_blur_8(self):
+        self._probe("img.blur_8", {}, "tolerant")
+
+    def test_img_brightness_125(self):
+        self._probe("img.brightness_125", {}, "tolerant")
+
+    def test_img_brightness_150(self):
+        self._probe("img.brightness_150", {}, "tolerant")
+
+    def test_img_brightness_200(self):
+        self._probe("img.brightness_200", {}, "tolerant")
+
+    def test_img_brightness_50(self):
+        self._probe("img.brightness_50", {}, "tolerant")
+
+    def test_img_brightness_75(self):
+        self._probe("img.brightness_75", {}, "tolerant")
+
+    def test_img_channel_blue(self):
+        self._probe("img.channel_blue", {}, "tolerant")
+
+    def test_img_channel_green(self):
+        self._probe("img.channel_green", {}, "tolerant")
+
+    def test_img_channel_red(self):
+        self._probe("img.channel_red", {}, "tolerant")
+
+    def test_img_contour(self):
+        self._probe("img.contour", {}, "tolerant")
+
+    def test_img_contrast_125(self):
+        self._probe("img.contrast_125", {}, "tolerant")
+
+    def test_img_contrast_150(self):
+        self._probe("img.contrast_150", {}, "tolerant")
+
+    def test_img_contrast_180(self):
+        self._probe("img.contrast_180", {}, "tolerant")
+
+    def test_img_contrast_60(self):
+        self._probe("img.contrast_60", {}, "tolerant")
+
+    def test_img_contrast_80(self):
+        self._probe("img.contrast_80", {}, "tolerant")
+
+    def test_img_detail(self):
+        self._probe("img.detail", {}, "tolerant")
+
+    def test_img_emboss(self):
+        self._probe("img.emboss", {}, "tolerant")
+
+    def test_img_equalize(self):
+        self._probe("img.equalize", {}, "tolerant")
+
+    def test_img_find_edges(self):
+        self._probe("img.find_edges", {}, "tolerant")
+
+    def test_img_flip_horizontal(self):
+        self._probe("img.flip_horizontal", {}, "tolerant")
+
+    def test_img_flip_vertical(self):
+        self._probe("img.flip_vertical", {}, "tolerant")
+
+    def test_img_gamma_125(self):
+        self._probe("img.gamma_125", {}, "tolerant")
+
+    def test_img_gamma_200(self):
+        self._probe("img.gamma_200", {}, "tolerant")
+
+    def test_img_gamma_50(self):
+        self._probe("img.gamma_50", {}, "tolerant")
+
+    def test_img_gamma_80(self):
+        self._probe("img.gamma_80", {}, "tolerant")
+
+    def test_img_grayscale(self):
+        self._probe("img.grayscale", {}, "tolerant")
+
+    def test_img_hue_180(self):
+        self._probe("img.hue_180", {}, "tolerant")
+
+    def test_img_hue_270(self):
+        self._probe("img.hue_270", {}, "tolerant")
+
+    def test_img_hue_45(self):
+        self._probe("img.hue_45", {}, "tolerant")
+
+    def test_img_hue_90(self):
+        self._probe("img.hue_90", {}, "tolerant")
+
+    def test_img_posterize_2(self):
+        self._probe("img.posterize_2", {}, "tolerant")
+
+    def test_img_posterize_3(self):
+        self._probe("img.posterize_3", {}, "tolerant")
+
+    def test_img_posterize_4(self):
+        self._probe("img.posterize_4", {}, "tolerant")
+
+    def test_img_posterize_5(self):
+        self._probe("img.posterize_5", {}, "tolerant")
+
+    def test_img_posterize_6(self):
+        self._probe("img.posterize_6", {}, "tolerant")
+
+    def test_img_resize_w1280(self):
+        self._probe("img.resize_w1280", {}, "tolerant")
+
+    def test_img_resize_w160(self):
+        self._probe("img.resize_w160", {}, "tolerant")
+
+    def test_img_resize_w320(self):
+        self._probe("img.resize_w320", {}, "tolerant")
+
+    def test_img_resize_w640(self):
+        self._probe("img.resize_w640", {}, "tolerant")
+
+    def test_img_rotate_180(self):
+        self._probe("img.rotate_180", {}, "tolerant")
+
+    def test_img_rotate_45(self):
+        self._probe("img.rotate_45", {}, "tolerant")
+
+    def test_img_rotate_90(self):
+        self._probe("img.rotate_90", {}, "tolerant")
+
+    def test_img_rotate_m45(self):
+        self._probe("img.rotate_m45", {}, "tolerant")
+
+    def test_img_rotate_m90(self):
+        self._probe("img.rotate_m90", {}, "tolerant")
+
+    def test_img_saturation_0(self):
+        self._probe("img.saturation_0", {}, "tolerant")
+
+    def test_img_saturation_150(self):
+        self._probe("img.saturation_150", {}, "tolerant")
+
+    def test_img_saturation_200(self):
+        self._probe("img.saturation_200", {}, "tolerant")
+
+    def test_img_saturation_50(self):
+        self._probe("img.saturation_50", {}, "tolerant")
+
+    def test_img_sharpen_15(self):
+        self._probe("img.sharpen_15", {}, "tolerant")
+
+    def test_img_sharpen_25(self):
+        self._probe("img.sharpen_25", {}, "tolerant")
+
+    def test_img_sharpen_40(self):
+        self._probe("img.sharpen_40", {}, "tolerant")
+
+    def test_img_smooth(self):
+        self._probe("img.smooth", {}, "tolerant")
+
+    def test_img_solarize_128(self):
+        self._probe("img.solarize_128", {}, "tolerant")
+
+    def test_img_solarize_192(self):
+        self._probe("img.solarize_192", {}, "tolerant")
+
+    def test_img_solarize_64(self):
+        self._probe("img.solarize_64", {}, "tolerant")
+
+    def test_img_swap_rgb_bgr(self):
+        self._probe("img.swap_rgb_bgr", {}, "tolerant")
+
+    def test_img_swap_rgb_brg(self):
+        self._probe("img.swap_rgb_brg", {}, "tolerant")
+
+    def test_img_swap_rgb_gbr(self):
+        self._probe("img.swap_rgb_gbr", {}, "tolerant")
+
+    def test_img_swap_rgb_grb(self):
+        self._probe("img.swap_rgb_grb", {}, "tolerant")
+
+    def test_img_swap_rgb_rbg(self):
+        self._probe("img.swap_rgb_rbg", {}, "tolerant")
+
+    def test_media_video_fit_1080p(self):
+        self._probe("media.video_fit_1080p", {}, "tolerant")
+
+    def test_media_video_fit_360p(self):
+        self._probe("media.video_fit_360p", {}, "tolerant")
+
+    def test_media_video_fit_480p(self):
+        self._probe("media.video_fit_480p", {}, "tolerant")
+
+    def test_media_video_fit_720p(self):
+        self._probe("media.video_fit_720p", {}, "tolerant")
+
+    def test_media_video_fps_12(self):
+        self._probe("media.video_fps_12", {}, "tolerant")
+
+    def test_media_video_fps_24(self):
+        self._probe("media.video_fps_24", {}, "tolerant")
+
+    def test_media_video_fps_30(self):
+        self._probe("media.video_fps_30", {}, "tolerant")
+
+    def test_media_video_grayscale(self):
+        self._probe("media.video_grayscale", {}, "tolerant")
+
+    def test_qa_check_audio_no_source(self):
+        self._probe("qa.check_audio_no_source", {}, "tolerant")
+
+    def test_qa_check_bad_fps(self):
+        self._probe("qa.check_bad_fps", {}, "tolerant")
+
+    def test_qa_check_duplicate_ids(self):
+        self._probe("qa.check_duplicate_ids", {}, "tolerant")
+
+    def test_qa_check_hidden_layers(self):
+        self._probe("qa.check_hidden_layers", {}, "tolerant")
+
+    def test_qa_check_instant_layers(self):
+        self._probe("qa.check_instant_layers", {}, "tolerant")
+
+    def test_qa_check_locked_layers(self):
+        self._probe("qa.check_locked_layers", {}, "tolerant")
+
+    def test_qa_check_many_keyframes(self):
+        self._probe("qa.check_many_keyframes", {}, "tolerant")
+
+    def test_qa_check_missing_dimensions(self):
+        self._probe("qa.check_missing_dimensions", {}, "tolerant")
+
+    def test_qa_check_missing_fill(self):
+        self._probe("qa.check_missing_fill", {}, "tolerant")
+
+    def test_qa_check_missing_media_files(self):
+        self._probe("qa.check_missing_media_files", {}, "tolerant")
+
+    def test_qa_check_negative_times(self):
+        self._probe("qa.check_negative_times", {}, "tolerant")
+
+    def test_qa_check_no_audio_layers(self):
+        self._probe("qa.check_no_audio_layers", {}, "tolerant")
+
+    def test_qa_check_no_camera_layer(self):
+        self._probe("qa.check_no_camera_layer", {}, "tolerant")
+
+    def test_qa_check_no_transform(self):
+        self._probe("qa.check_no_transform", {}, "tolerant")
+
+    def test_qa_check_offscreen_layers(self):
+        self._probe("qa.check_offscreen_layers", {}, "tolerant")
+
+    def test_qa_check_opacity_out_of_range(self):
+        self._probe("qa.check_opacity_out_of_range", {}, "tolerant")
+
+    def test_qa_check_short_layers(self):
+        self._probe("qa.check_short_layers", {}, "tolerant")
+
+    def test_qa_check_text_no_content(self):
+        self._probe("qa.check_text_no_content", {}, "tolerant")
+
+    def test_qa_check_too_many_layers(self):
+        self._probe("qa.check_too_many_layers", {}, "tolerant")
+
+    def test_qa_check_transparent_background(self):
+        self._probe("qa.check_transparent_background", {}, "tolerant")
+
+    def test_qa_check_unknown_effects(self):
+        self._probe("qa.check_unknown_effects", {}, "tolerant")
+
+    def test_qa_check_unnamed_layers(self):
+        self._probe("qa.check_unnamed_layers", {}, "tolerant")
+
+    def test_qa_check_unsorted_keyframes(self):
+        self._probe("qa.check_unsorted_keyframes", {}, "tolerant")
+
+    def test_qa_check_zero_size_shapes(self):
+        self._probe("qa.check_zero_size_shapes", {}, "tolerant")
+
+    def test_template_16x9_black_24(self):
+        self._probe("template.16x9_black_24", {}, "tolerant")
+
+    def test_template_16x9_black_30(self):
+        self._probe("template.16x9_black_30", {}, "tolerant")
+
+    def test_template_16x9_black_60(self):
+        self._probe("template.16x9_black_60", {}, "tolerant")
+
+    def test_template_16x9_brand_24(self):
+        self._probe("template.16x9_brand_24", {}, "tolerant")
+
+    def test_template_16x9_brand_30(self):
+        self._probe("template.16x9_brand_30", {}, "tolerant")
+
+    def test_template_16x9_brand_60(self):
+        self._probe("template.16x9_brand_60", {}, "tolerant")
+
+    def test_template_16x9_transparent_24(self):
+        self._probe("template.16x9_transparent_24", {}, "tolerant")
+
+    def test_template_16x9_transparent_30(self):
+        self._probe("template.16x9_transparent_30", {}, "tolerant")
+
+    def test_template_16x9_transparent_60(self):
+        self._probe("template.16x9_transparent_60", {}, "tolerant")
+
+    def test_template_16x9_white_24(self):
+        self._probe("template.16x9_white_24", {}, "tolerant")
+
+    def test_template_16x9_white_30(self):
+        self._probe("template.16x9_white_30", {}, "tolerant")
+
+    def test_template_16x9_white_60(self):
+        self._probe("template.16x9_white_60", {}, "tolerant")
+
+    def test_template_1x1_black_24(self):
+        self._probe("template.1x1_black_24", {}, "tolerant")
+
+    def test_template_1x1_black_30(self):
+        self._probe("template.1x1_black_30", {}, "tolerant")
+
+    def test_template_1x1_black_60(self):
+        self._probe("template.1x1_black_60", {}, "tolerant")
+
+    def test_template_1x1_brand_24(self):
+        self._probe("template.1x1_brand_24", {}, "tolerant")
+
+    def test_template_1x1_brand_30(self):
+        self._probe("template.1x1_brand_30", {}, "tolerant")
+
+    def test_template_1x1_brand_60(self):
+        self._probe("template.1x1_brand_60", {}, "tolerant")
+
+    def test_template_1x1_transparent_24(self):
+        self._probe("template.1x1_transparent_24", {}, "tolerant")
+
+    def test_template_1x1_transparent_30(self):
+        self._probe("template.1x1_transparent_30", {}, "tolerant")
+
+    def test_template_1x1_transparent_60(self):
+        self._probe("template.1x1_transparent_60", {}, "tolerant")
+
+    def test_template_1x1_white_24(self):
+        self._probe("template.1x1_white_24", {}, "tolerant")
+
+    def test_template_1x1_white_30(self):
+        self._probe("template.1x1_white_30", {}, "tolerant")
+
+    def test_template_1x1_white_60(self):
+        self._probe("template.1x1_white_60", {}, "tolerant")
+
+    def test_template_21x9_black_24(self):
+        self._probe("template.21x9_black_24", {}, "tolerant")
+
+    def test_template_21x9_black_30(self):
+        self._probe("template.21x9_black_30", {}, "tolerant")
+
+    def test_template_21x9_black_60(self):
+        self._probe("template.21x9_black_60", {}, "tolerant")
+
+    def test_template_21x9_brand_24(self):
+        self._probe("template.21x9_brand_24", {}, "tolerant")
+
+    def test_template_21x9_brand_30(self):
+        self._probe("template.21x9_brand_30", {}, "tolerant")
+
+    def test_template_21x9_brand_60(self):
+        self._probe("template.21x9_brand_60", {}, "tolerant")
+
+    def test_template_21x9_transparent_24(self):
+        self._probe("template.21x9_transparent_24", {}, "tolerant")
+
+    def test_template_21x9_transparent_30(self):
+        self._probe("template.21x9_transparent_30", {}, "tolerant")
+
+    def test_template_21x9_transparent_60(self):
+        self._probe("template.21x9_transparent_60", {}, "tolerant")
+
+    def test_template_21x9_white_24(self):
+        self._probe("template.21x9_white_24", {}, "tolerant")
+
+    def test_template_21x9_white_30(self):
+        self._probe("template.21x9_white_30", {}, "tolerant")
+
+    def test_template_21x9_white_60(self):
+        self._probe("template.21x9_white_60", {}, "tolerant")
+
+    def test_template_4x5_black_24(self):
+        self._probe("template.4x5_black_24", {}, "tolerant")
+
+    def test_template_4x5_black_30(self):
+        self._probe("template.4x5_black_30", {}, "tolerant")
+
+    def test_template_4x5_black_60(self):
+        self._probe("template.4x5_black_60", {}, "tolerant")
+
+    def test_template_4x5_brand_24(self):
+        self._probe("template.4x5_brand_24", {}, "tolerant")
+
+    def test_template_4x5_brand_30(self):
+        self._probe("template.4x5_brand_30", {}, "tolerant")
+
+    def test_template_4x5_brand_60(self):
+        self._probe("template.4x5_brand_60", {}, "tolerant")
+
+    def test_template_4x5_transparent_24(self):
+        self._probe("template.4x5_transparent_24", {}, "tolerant")
+
+    def test_template_4x5_transparent_30(self):
+        self._probe("template.4x5_transparent_30", {}, "tolerant")
+
+    def test_template_4x5_transparent_60(self):
+        self._probe("template.4x5_transparent_60", {}, "tolerant")
+
+    def test_template_4x5_white_24(self):
+        self._probe("template.4x5_white_24", {}, "tolerant")
+
+    def test_template_4x5_white_30(self):
+        self._probe("template.4x5_white_30", {}, "tolerant")
+
+    def test_template_4x5_white_60(self):
+        self._probe("template.4x5_white_60", {}, "tolerant")
+
+    def test_template_9x16_black_24(self):
+        self._probe("template.9x16_black_24", {}, "tolerant")
+
+    def test_template_9x16_black_30(self):
+        self._probe("template.9x16_black_30", {}, "tolerant")
+
+    def test_template_9x16_black_60(self):
+        self._probe("template.9x16_black_60", {}, "tolerant")
+
+    def test_template_9x16_brand_24(self):
+        self._probe("template.9x16_brand_24", {}, "tolerant")
+
+    def test_template_9x16_brand_30(self):
+        self._probe("template.9x16_brand_30", {}, "tolerant")
+
+    def test_template_9x16_brand_60(self):
+        self._probe("template.9x16_brand_60", {}, "tolerant")
+
+    def test_template_9x16_transparent_24(self):
+        self._probe("template.9x16_transparent_24", {}, "tolerant")
+
+    def test_template_9x16_transparent_30(self):
+        self._probe("template.9x16_transparent_30", {}, "tolerant")
+
+    def test_template_9x16_transparent_60(self):
+        self._probe("template.9x16_transparent_60", {}, "tolerant")
+
+    def test_template_9x16_white_24(self):
+        self._probe("template.9x16_white_24", {}, "tolerant")
+
+    def test_template_9x16_white_30(self):
+        self._probe("template.9x16_white_30", {}, "tolerant")
+
+    def test_template_9x16_white_60(self):
+        self._probe("template.9x16_white_60", {}, "tolerant")
+
+    def test_text_add_bottom_huge_accent(self):
+        self._probe("text.add_bottom_huge_accent", {}, "tolerant")
+
+    def test_text_add_bottom_huge_black(self):
+        self._probe("text.add_bottom_huge_black", {}, "tolerant")
+
+    def test_text_add_bottom_huge_warning(self):
+        self._probe("text.add_bottom_huge_warning", {}, "tolerant")
+
+    def test_text_add_bottom_huge_white(self):
+        self._probe("text.add_bottom_huge_white", {}, "tolerant")
+
+    def test_text_add_bottom_small_accent(self):
+        self._probe("text.add_bottom_small_accent", {}, "tolerant")
+
+    def test_text_add_bottom_small_black(self):
+        self._probe("text.add_bottom_small_black", {}, "tolerant")
+
+    def test_text_add_bottom_small_warning(self):
+        self._probe("text.add_bottom_small_warning", {}, "tolerant")
+
+    def test_text_add_bottom_small_white(self):
+        self._probe("text.add_bottom_small_white", {}, "tolerant")
+
+    def test_text_add_bottom_title_accent(self):
+        self._probe("text.add_bottom_title_accent", {}, "tolerant")
+
+    def test_text_add_bottom_title_black(self):
+        self._probe("text.add_bottom_title_black", {}, "tolerant")
+
+    def test_text_add_bottom_title_warning(self):
+        self._probe("text.add_bottom_title_warning", {}, "tolerant")
+
+    def test_text_add_bottom_title_white(self):
+        self._probe("text.add_bottom_title_white", {}, "tolerant")
+
+    def test_text_add_center_huge_accent(self):
+        self._probe("text.add_center_huge_accent", {}, "tolerant")
+
+    def test_text_add_center_huge_black(self):
+        self._probe("text.add_center_huge_black", {}, "tolerant")
+
+    def test_text_add_center_huge_warning(self):
+        self._probe("text.add_center_huge_warning", {}, "tolerant")
+
+    def test_text_add_center_huge_white(self):
+        self._probe("text.add_center_huge_white", {}, "tolerant")
+
+    def test_text_add_center_small_accent(self):
+        self._probe("text.add_center_small_accent", {}, "tolerant")
+
+    def test_text_add_center_small_black(self):
+        self._probe("text.add_center_small_black", {}, "tolerant")
+
+    def test_text_add_center_small_warning(self):
+        self._probe("text.add_center_small_warning", {}, "tolerant")
+
+    def test_text_add_center_small_white(self):
+        self._probe("text.add_center_small_white", {}, "tolerant")
+
+    def test_text_add_center_title_accent(self):
+        self._probe("text.add_center_title_accent", {}, "tolerant")
+
+    def test_text_add_center_title_black(self):
+        self._probe("text.add_center_title_black", {}, "tolerant")
+
+    def test_text_add_center_title_warning(self):
+        self._probe("text.add_center_title_warning", {}, "tolerant")
+
+    def test_text_add_center_title_white(self):
+        self._probe("text.add_center_title_white", {}, "tolerant")
+
+    def test_text_add_lower_third_huge_accent(self):
+        self._probe("text.add_lower_third_huge_accent", {}, "tolerant")
+
+    def test_text_add_lower_third_huge_black(self):
+        self._probe("text.add_lower_third_huge_black", {}, "tolerant")
+
+    def test_text_add_lower_third_huge_warning(self):
+        self._probe("text.add_lower_third_huge_warning", {}, "tolerant")
+
+    def test_text_add_lower_third_huge_white(self):
+        self._probe("text.add_lower_third_huge_white", {}, "tolerant")
+
+    def test_text_add_lower_third_small_accent(self):
+        self._probe("text.add_lower_third_small_accent", {}, "tolerant")
+
+    def test_text_add_lower_third_small_black(self):
+        self._probe("text.add_lower_third_small_black", {}, "tolerant")
+
+    def test_text_add_lower_third_small_warning(self):
+        self._probe("text.add_lower_third_small_warning", {}, "tolerant")
+
+    def test_text_add_lower_third_small_white(self):
+        self._probe("text.add_lower_third_small_white", {}, "tolerant")
+
+    def test_text_add_lower_third_title_accent(self):
+        self._probe("text.add_lower_third_title_accent", {}, "tolerant")
+
+    def test_text_add_lower_third_title_black(self):
+        self._probe("text.add_lower_third_title_black", {}, "tolerant")
+
+    def test_text_add_lower_third_title_warning(self):
+        self._probe("text.add_lower_third_title_warning", {}, "tolerant")
+
+    def test_text_add_lower_third_title_white(self):
+        self._probe("text.add_lower_third_title_white", {}, "tolerant")
+
+    def test_text_add_top_huge_accent(self):
+        self._probe("text.add_top_huge_accent", {}, "tolerant")
+
+    def test_text_add_top_huge_black(self):
+        self._probe("text.add_top_huge_black", {}, "tolerant")
+
+    def test_text_add_top_huge_warning(self):
+        self._probe("text.add_top_huge_warning", {}, "tolerant")
+
+    def test_text_add_top_huge_white(self):
+        self._probe("text.add_top_huge_white", {}, "tolerant")
+
+    def test_text_add_top_small_accent(self):
+        self._probe("text.add_top_small_accent", {}, "tolerant")
+
+    def test_text_add_top_small_black(self):
+        self._probe("text.add_top_small_black", {}, "tolerant")
+
+    def test_text_add_top_small_warning(self):
+        self._probe("text.add_top_small_warning", {}, "tolerant")
+
+    def test_text_add_top_small_white(self):
+        self._probe("text.add_top_small_white", {}, "tolerant")
+
+    def test_text_add_top_title_accent(self):
+        self._probe("text.add_top_title_accent", {}, "tolerant")
+
+    def test_text_add_top_title_black(self):
+        self._probe("text.add_top_title_black", {}, "tolerant")
+
+    def test_text_add_top_title_warning(self):
+        self._probe("text.add_top_title_warning", {}, "tolerant")
+
+    def test_text_add_top_title_white(self):
+        self._probe("text.add_top_title_white", {}, "tolerant")
+
     def _probe(self, tool, args, expect):
         if expect == "tolerant":
             try:

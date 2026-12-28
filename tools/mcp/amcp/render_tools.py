@@ -182,10 +182,167 @@ def scene_color(element, attr="value", default=None):
     return hex_color(element.get(attr, default or "#ffffffff"))
 
 
-def render_scene(root, scene, t_ms, scale=1.0, max_side=None):
+_FONT_CACHE = {}
+
+
+def _font(size):
+    font = _FONT_CACHE.get(size)
+    if font is None:
+        _, _, ImageFont, _, _ = pil()
+        try:
+            font = ImageFont.load_default(size=size)
+        except Exception:
+            font = ImageFont.load_default()
+        _FONT_CACHE[size] = font
+    return font
+
+
+def _layer_active(layer, t_ms):
+    start = float(layer.get("startTime", "0") or 0)
+    end = float(layer.get("endTime", "0") or 0)
+    return not (end > start and not (start <= t_ms <= end))
+
+
+def _paint_layer(root, canvas, draw, layer, t_ms, fps, ox, oy, s, alpha_mul, center):
+    if layer.get("hidden") == "true" or not _layer_active(layer, t_ms):
+        return
     Image, ImageDraw, ImageFont, _, _ = pil()
-    width = int(float(scene.get("width", "1080") or 1080))
-    height = int(float(scene.get("height", "1920") or 1920))
+    attrs = transform_at(layer, t_ms, fps)
+    loc = as_numbers(attrs.get("location"), 3, [center[0], center[1], 0])
+    sc = as_numbers(attrs.get("scale"), 2, [1.0, 1.0])
+    rot = -float(as_numbers(attrs.get("rotation"), 1, [0.0])[0])
+    opacity = float(as_numbers(attrs.get("opacity"), 1, [1.0])[0])
+    alpha = max(0.0, min(1.0, opacity)) * alpha_mul
+    if alpha <= 0.0:
+        return
+    cx = ox + loc[0] * s
+    cy = oy + loc[1] * s
+    ks = s * abs(sc[0])
+    if layer.tag == "embedScene":
+        inner = layer.find("scene")
+        iw = float((inner.get("width") if inner is not None else layer.get("width")) or 0)
+        ih = float((inner.get("height") if inner is not None else layer.get("height")) or 0)
+        gs = s * abs(sc[0])
+        nox = cx - iw / 2 * gs
+        noy = cy - ih / 2 * gs
+        for child in layers(inner if inner is not None else layer):
+            _paint_layer(root, canvas, draw, child, t_ms, fps, nox, noy, gs, alpha, (iw / 2, ih / 2))
+        return
+    if layer.tag == "text":
+        fill = scene_color(layer.find("fillColor"), default="#ffffffff")
+        text = (layer.findtext("content") or "").strip()
+        size = max(6, int(float(layer.get("size", "48") or 48) * ks))
+        font = _font(size)
+        fill = (fill[0], fill[1], fill[2], int(fill[3] * alpha))
+        if alpha < 1.0:
+            tile = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            ImageDraw.Draw(tile).multiline_text((cx, cy), text, fill=fill, font=font, anchor="mm", align="center")
+            canvas.alpha_composite(tile)
+        else:
+            draw.multiline_text((cx, cy), text, fill=fill, font=font, anchor="mm", align="center")
+        return
+    if layer.tag == "drawing":
+        target = draw
+        tile = None
+        if alpha < 1.0:
+            tile = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            target = ImageDraw.Draw(tile)
+        for stroke in layer.findall("stroke"):
+            try:
+                color = hex_color(stroke.get("color") or "#ffffffff")
+            except Exception:
+                continue
+            color = (color[0], color[1], color[2], int(color[3] * alpha))
+            width = max(1, int(float(stroke.get("width", "1") or 1) * ks))
+            pts = []
+            for chunk in (stroke.get("points") or "").split(";"):
+                parts = chunk.split(",")
+                if len(parts) >= 2:
+                    try:
+                        pts.append((cx + float(parts[0]) * ks, cy + float(parts[1]) * ks))
+                    except ValueError:
+                        pass
+            if len(pts) == 1:
+                px, py = pts[0]
+                r = max(1, width // 2)
+                target.ellipse([px - r, py - r, px + r, py + r], fill=color)
+            elif len(pts) > 1:
+                target.line(pts, fill=color, width=width, joint="curve")
+        if tile is not None:
+            canvas.alpha_composite(tile)
+        return
+    if layer.tag != "shape":
+        return
+    fill_type = layer.get("fillType", "color")
+    if fill_type == "media":
+        uri = layer.get("fillImage")
+        local = root / uri if uri else None
+        if local and local.exists():
+            try:
+                media_image = open_image(local).convert("RGBA")
+                size_prop = next((prop for prop in layer.findall("property") if prop.get("name") == "size"), None)
+                size_numbers = as_numbers(size_prop.get("value") if size_prop is not None else None, 2, [200, 200])
+                target_w = max(1, int(size_numbers[0] * ks))
+                target_h = max(1, int(size_numbers[1] * ks))
+                media_image = media_image.resize((target_w, target_h))
+                if alpha < 1.0:
+                    ach = media_image.getchannel("A").point(lambda v: int(v * alpha))
+                    media_image.putalpha(ach)
+                if rot:
+                    media_image = media_image.rotate(rot, expand=True)
+                canvas.alpha_composite(media_image, (max(0, int(cx - media_image.width / 2)), max(0, int(cy - media_image.height / 2))))
+            except Exception:
+                pass
+        return
+    fill = scene_color(layer.find("fillColor"), default="#ff4ec2c2")
+    size_prop = next((prop for prop in layer.findall("property") if prop.get("name") == "size"), None)
+    size_numbers = as_numbers(size_prop.get("value") if size_prop is not None else None, 2, [200.0, 200.0])
+    w = max(1, size_numbers[0] * ks)
+    h = max(1, size_numbers[1] * ks)
+    color = (fill[0], fill[1], fill[2], int(fill[3] * alpha))
+    kind = (layer.get("s") or ".rect").lstrip(".")
+    if rot or alpha < 1.0:
+        side = int(math.ceil(math.hypot(w, h))) + 4
+        if cx + side / 2 < 0 or cy + side / 2 < 0 or cx - side / 2 > canvas.width or cy - side / 2 > canvas.height:
+            return
+        tile = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        tdraw = ImageDraw.Draw(tile)
+        _shape_on(tdraw, kind, [side / 2 - w / 2, side / 2 - h / 2, side / 2 + w / 2, side / 2 + h / 2], color, w, h)
+        tile = tile.rotate(rot, resample=Image.BICUBIC)
+        canvas.alpha_composite(tile, (int(cx - side / 2), int(cy - side / 2)))
+    else:
+        if cx + w / 2 < 0 or cy + h / 2 < 0 or cx - w / 2 > canvas.width or cy - h / 2 > canvas.height:
+            return
+        _shape_on(draw, kind, [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], color, w, h)
+
+
+def _shape_on(draw, kind, box, color, w, h):
+    if kind in ("circle", "ellipse", "oval"):
+        draw.ellipse(box, fill=color)
+    elif kind in ("roundrect", "rounded"):
+        radius = max(0, int(min(w, h) * 0.18))
+        draw.rounded_rectangle(box, radius=radius, fill=color)
+    elif kind == "triangle":
+        x0, y0, x1, y1 = box
+        draw.polygon([((x0 + x1) / 2, y0), (x1, y1), (x0, y1)], fill=color)
+    elif kind == "star":
+        x0, y0, x1, y1 = box
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        points = []
+        for k in range(10):
+            angle = -math.pi / 2 + k * math.pi / 5
+            radius = (min(w, h) / 2) * (1.0 if k % 2 == 0 else 0.45)
+            points.append((cx + math.cos(angle) * radius, cy + math.sin(angle) * radius))
+        draw.polygon(points, fill=color)
+    else:
+        draw.rectangle(box, fill=color)
+
+
+def render_scene(root, scene, t_ms, scale=1.0, max_side=None):
+    Image, ImageDraw, _, _, _ = pil()
+    orig_w = int(float(scene.get("width", "1080") or 1080))
+    orig_h = int(float(scene.get("height", "1920") or 1920))
+    width, height = orig_w, orig_h
     if max_side:
         factor = float(max_side) / max(width, height)
         width = max(32, int(width * factor))
@@ -195,76 +352,7 @@ def render_scene(root, scene, t_ms, scale=1.0, max_side=None):
     draw = ImageDraw.Draw(canvas, "RGBA")
     fps = float(scene.get("fps", "30") or 30)
     for layer in layers(scene):
-        start = float(layer.get("startTime", "0") or 0)
-        end = float(layer.get("endTime", "0") or 0)
-        if end > start and not (start <= t_ms <= end):
-            continue
-        attrs = transform_at(layer, t_ms, fps)
-        location = as_numbers(attrs.get("location"), 3, [width / (2 * scale), height / (2 * scale), 0])
-        x = location[0] * scale
-        y = location[1] * scale
-        scale_value = as_numbers(attrs.get("scale"), 2, [1.0, 1.0])
-        rotation = -float(as_numbers(attrs.get("rotation"), 1, [0.0])[0])
-        opacity = float(as_numbers(attrs.get("opacity"), 1, [1.0])[0])
-        alpha_scale = max(0.0, min(1.0, opacity))
-        if layer.tag == "text":
-            fill = scene_color(layer.find("fillColor"), default="#ffffffff")
-            text = (layer.findtext("content") or "").strip()
-            size = max(6, int(float(layer.get("size", "48") or 48) * scale * scale_value[0]))
-            try:
-                font = ImageFont.load_default(size=size)
-            except Exception:
-                font = ImageFont.load_default()
-            fill = (fill[0], fill[1], fill[2], int(fill[3] * alpha_scale))
-            draw.multiline_text((x, y), text, fill=fill, font=font, anchor="mm", align="center")
-            continue
-        if layer.tag != "shape":
-            continue
-        fill_type = layer.get("fillType", "color")
-        if fill_type == "media":
-            uri = layer.get("fillImage")
-            local = root / uri if uri else None
-            if local and local.exists():
-                try:
-                    media_image = open_image(local).convert("RGBA")
-                    size_prop = next((prop for prop in layer.findall("property") if prop.get("name") == "size"), None)
-                    size_numbers = as_numbers(size_prop.get("value") if size_prop is not None else None, 2, [200, 200])
-                    target_w = max(1, int(size_numbers[0] * scale * scale_value[0]))
-                    target_h = max(1, int(size_numbers[1] * scale * scale_value[1]))
-                    media_image = media_image.resize((target_w, target_h))
-                    if alpha_scale < 1.0:
-                        alpha = media_image.getchannel("A").point(lambda v: int(v * alpha_scale))
-                        media_image.putalpha(alpha)
-                    if rotation:
-                        media_image = media_image.rotate(rotation, expand=True)
-                    canvas.alpha_composite(media_image, (max(0, int(x - media_image.width / 2)), max(0, int(y - media_image.height / 2))))
-                except Exception:
-                    pass
-            continue
-        fill = scene_color(layer.find("fillColor"), default="#ff4ec2c2")
-        size_prop = next((prop for prop in layer.findall("property") if prop.get("name") == "size"), None)
-        size_numbers = as_numbers(size_prop.get("value") if size_prop is not None else None, 2, [200.0, 200.0])
-        w = max(1, size_numbers[0] * scale * abs(scale_value[0]))
-        h = max(1, size_numbers[1] * scale * abs(scale_value[1]))
-        color = (fill[0], fill[1], fill[2], int(fill[3] * alpha_scale))
-        kind = (layer.get("s") or ".rect").lstrip(".")
-        box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2]
-        if kind in ("circle", "ellipse", "oval"):
-            draw.ellipse(box, fill=color)
-        elif kind in ("roundrect", "rounded"):
-            radius = max(0, int(min(w, h) * 0.18))
-            draw.rounded_rectangle(box, radius=radius, fill=color)
-        elif kind == "triangle":
-            draw.polygon([(x, y - h / 2), (x + w / 2, y + h / 2), (x - w / 2, y + h / 2)], fill=color)
-        elif kind == "star":
-            points = []
-            for i in range(10):
-                angle = -math.pi / 2 + i * math.pi / 5
-                radius = (min(w, h) / 2) * (1.0 if i % 2 == 0 else 0.45)
-                points.append((x + math.cos(angle) * radius, y + math.sin(angle) * radius))
-            draw.polygon(points, fill=color)
-        else:
-            draw.rectangle(box, fill=color)
+        _paint_layer(root, canvas, draw, layer, t_ms, fps, 0.0, 0.0, scale, 1.0, (orig_w / 2, orig_h / 2))
     return canvas.convert("RGB")
 
 
