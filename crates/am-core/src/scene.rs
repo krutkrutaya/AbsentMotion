@@ -591,6 +591,96 @@ impl Scene {
         }
     }
 
+    pub fn set_layer_transform(&mut self, id: i64, name: &str, value: &str) -> bool {
+        let Some(node) = self.layer_node_mut(id) else {
+            return false;
+        };
+        let transform = node
+            .child("transform")
+            .cloned()
+            .unwrap_or_else(|| XmlNode::new("transform"));
+        let child = XmlNode::new(name).with_attr("value", value);
+        let transform = transform.with_child(name, Some(child));
+        *node = node.with_child("transform", Some(transform));
+        true
+    }
+
+    pub fn set_layer_property(&mut self, id: i64, name: &str, kind: &str, value: &str) -> bool {
+        let Some(node) = self.layer_node_mut(id) else {
+            return false;
+        };
+        let property =
+            XmlNode::new("property").with_attrs([("name", name), ("type", kind), ("value", value)]);
+        let mut next = node.clone();
+        if let Some(index) = next
+            .children
+            .iter()
+            .position(|c| c.name == "property" && c.get("name") == Some(name))
+        {
+            next.children[index] = property;
+        } else {
+            next.children.push(property);
+        }
+        *node = next;
+        true
+    }
+
+    pub fn set_layer_attr(&mut self, id: i64, key: &str, value: Option<&str>) -> bool {
+        let Some(node) = self.layer_node_mut(id) else {
+            return false;
+        };
+        let next = node.with(key, value);
+        *node = next;
+        true
+    }
+
+    pub fn add_effect(&mut self, id: i64, effect_id: &str) -> bool {
+        let Some(node) = self.layer_node_mut(id) else {
+            return false;
+        };
+        if node
+            .children
+            .iter()
+            .any(|c| c.name == "effect" && c.get("id") == Some(effect_id))
+        {
+            return true;
+        }
+        node.children.push(
+            XmlNode::new("effect").with_attrs([("id", effect_id), ("locallyApplied", "true")]),
+        );
+        true
+    }
+
+    pub fn set_effect_property(
+        &mut self,
+        layer_id: i64,
+        effect_id: &str,
+        name: &str,
+        value: &str,
+    ) -> bool {
+        let Some(node) = self.layer_node_mut(layer_id) else {
+            return false;
+        };
+        let Some(effect) = node
+            .children
+            .iter_mut()
+            .find(|c| c.name == "effect" && c.get("id") == Some(effect_id))
+        else {
+            return false;
+        };
+        let property = XmlNode::new("property").with_attrs([("name", name), ("value", value)]);
+        if let Some(index) = effect
+            .children
+            .iter()
+            .position(|c| c.name == "property" && c.get("name") == Some(name))
+        {
+            effect.children[index] = property;
+        } else {
+            effect.children.push(property);
+        }
+        true
+    }
+
     pub fn summary(&self) -> Value {
         let layers: Vec<Value> = self
             .layers_at(0)

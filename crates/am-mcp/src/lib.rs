@@ -158,6 +158,113 @@ impl McpServer {
                 self.store.save(id, &scene)?;
                 Ok(json!({ "layer": layer, "hidden": hidden }).to_string())
             }
+            "set_layer" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let mut scene = self.store.load(id)?;
+                let Some(node) = scene.layer_node(layer).cloned() else {
+                    return Err(format!("layer {layer} not found"));
+                };
+                let base = am_core::Layer::new(&node, 0, scene.fps() as i64).location();
+                if let Some(label) = args.get("label").and_then(Value::as_str) {
+                    scene.set_layer_attr(layer, "label", Some(label));
+                }
+                if let Some(hidden) = args.get("hidden").and_then(Value::as_bool) {
+                    scene.set_layer_hidden(layer, hidden);
+                }
+                if args.get("x").is_some() || args.get("y").is_some() {
+                    let x = args
+                        .get("x")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(base[0]);
+                    let y = args
+                        .get("y")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(base[1]);
+                    scene.set_layer_transform(
+                        layer,
+                        "location",
+                        &format!("{x:.6},{y:.6},{:.6}", base[2]),
+                    );
+                }
+                if let Some(scale) = args.get("scale").and_then(Value::as_f64) {
+                    scene.set_layer_transform(layer, "scale", &format!("{scale:.6},{scale:.6}"));
+                }
+                if let Some(rotation) = args.get("rotation").and_then(Value::as_f64) {
+                    scene.set_layer_transform(layer, "rotation", &format!("{:.6}", -rotation));
+                }
+                if let Some(opacity) = args.get("opacity").and_then(Value::as_f64) {
+                    scene.set_layer_transform(
+                        layer,
+                        "opacity",
+                        &format!("{:.6}", opacity.clamp(0.0, 1.0)),
+                    );
+                }
+                let width = args.get("width").and_then(Value::as_f64);
+                let height = args.get("height").and_then(Value::as_f64);
+                if width.is_some() || height.is_some() {
+                    let current = am_core::Layer::new(&node, 0, scene.fps() as i64).size();
+                    let w = width.map(|v| v as f32).unwrap_or(current[0]);
+                    let h = height.map(|v| v as f32).unwrap_or(current[1]);
+                    scene.set_layer_property(layer, "size", "vec2", &format!("{w:.6},{h:.6}"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer, "updated": true }).to_string())
+            }
+            "delete_layer" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let mut scene = self.store.load(id)?;
+                if !scene.remove_layer(layer) {
+                    return Err(format!("layer {layer} not found"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer, "deleted": true }).to_string())
+            }
+            "add_effect" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let effect = required_str(args, "effect")?;
+                let mut scene = self.store.load(id)?;
+                if !scene.add_effect(layer, effect) {
+                    return Err(format!("layer {layer} not found"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer, "effect": effect }).to_string())
+            }
+            "set_effect" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let effect = required_str(args, "effect")?;
+                let property = required_str(args, "property")?;
+                let value = args.get("value").cloned().unwrap_or(Value::Null);
+                let text = match value {
+                    Value::String(s) => s,
+                    other => other.to_string(),
+                };
+                let mut scene = self.store.load(id)?;
+                if !scene.set_effect_property(layer, effect, property, &text) {
+                    return Err(format!(
+                        "effect {effect} or property {property} not found on layer {layer}"
+                    ));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer, "effect": effect, "property": property, "value": text }).to_string())
+            }
             "list_effects" => {
                 let Some(catalog) = &self.catalog else {
                     return Err("effects catalog is not available".to_string());
@@ -258,6 +365,26 @@ fn tool_list() -> Value {
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "hidden": { "type": "boolean" } }, "required": ["project", "layer"], "additionalProperties": false }
         },
         {
+            "name": "set_layer",
+            "description": "Change a layer's label, position, scale, rotation, opacity, size or visibility.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "label": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" }, "scale": { "type": "number" }, "rotation": { "type": "number" }, "opacity": { "type": "number" }, "hidden": { "type": "boolean" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "delete_layer",
+            "description": "Delete a layer from a project.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "add_effect",
+            "description": "Put an effect from the catalog on a layer.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "effect": { "type": "string" } }, "required": ["project", "layer", "effect"], "additionalProperties": false }
+        },
+        {
+            "name": "set_effect",
+            "description": "Set a property value of an effect on a layer.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "effect": { "type": "string" }, "property": { "type": "string" }, "value": {} }, "required": ["project", "layer", "effect", "property", "value"], "additionalProperties": false }
+        },
+        {
             "name": "list_effects",
             "description": "Search the shared effects catalog.",
             "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } }, "additionalProperties": false }
@@ -324,5 +451,31 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("blur"));
+        let set_layer = server.handle(&json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "set_layer", "arguments": { "project": "demo", "layer": 1001, "x": 80, "y": 45, "scale": 0.5, "rotation": 15, "opacity": 0.75, "label": "Moved" } } })).unwrap();
+        assert_eq!(set_layer["result"]["isError"], false, "{set_layer}");
+        let add_effect = server.handle(&json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": "add_effect", "arguments": { "project": "demo", "layer": 1001, "effect": "blur" } } })).unwrap();
+        assert_eq!(add_effect["result"]["isError"], false, "{add_effect}");
+        let set_effect = server.handle(&json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "set_effect", "arguments": { "project": "demo", "layer": 1001, "effect": "blur", "property": "strength", "value": 30 } } })).unwrap();
+        assert_eq!(set_effect["result"]["isError"], false, "{set_effect}");
+        let project = server.store.load("demo").unwrap();
+        let layer = project.layer_node(1001).unwrap();
+        let sampled = am_core::Layer::new(layer, 0, project.fps() as i64);
+        let loc = sampled.location();
+        assert!(
+            (loc[0] - 80.0).abs() < 0.01 && (loc[1] - 45.0).abs() < 0.01,
+            "{loc:?}"
+        );
+        assert!((sampled.scale()[0] - 0.5).abs() < 0.01);
+        assert!((sampled.opacity() - 0.75).abs() < 0.01);
+        assert_eq!(sampled.label(), "Moved");
+        assert!((sampled.effect_blur_sigma() - 3.0).abs() < 0.01);
+        let deleted = server.handle(&json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "delete_layer", "arguments": { "project": "demo", "layer": 1001 } } })).unwrap();
+        assert_eq!(deleted["result"]["isError"], false, "{deleted}");
+        assert!(server
+            .store
+            .load("demo")
+            .unwrap()
+            .layer_node(1001)
+            .is_none());
     }
 }

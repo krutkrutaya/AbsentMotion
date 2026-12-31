@@ -53,7 +53,7 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 - Skia rasteriser: colour shapes (rect/roundrect/circle/triangle), images with `fill`/`fit`/`stretch`, text layers, blur effects via mask filter, scene-order layer compositing.
 - wgpu canvas: fullscreen-triangle WGSL shader with brightness/contrast/saturation/vignette/blur, offscreen render + readback.
 - Slint editor: project title, layers list, effects list (scrollable), preview image, timeline slider, playback timer, new/open/save/export PNG.
-- MCP backend: `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `list_effects`, `render_frame`.
+- MCP backend: `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer`, `delete_layer`, `add_effect`, `set_effect`, `list_effects`, `render_frame`.
 
 Known to be unfinished / next:
 
