@@ -1,0 +1,12 @@
+[package]
+name = "am-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+am-core = { path = "../am-core" }
+am-render = { path = "../am-render" }
+am-ui = { path = "../am-ui" }
+am-mcp = { path = "../am-mcp" }
+slint.workspace = true

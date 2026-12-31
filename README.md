@@ -1,0 +1,63 @@
+# AbsentMotion-Rust
+
+Experimental Rust rewrite of the AbsentMotion frontend and backend.
+
+- **UI**: [Slint](https://slint.rs) (`crates/am-ui`, `renderer-winit-skia`).
+- **Renderer**: [Skia](https://skia.org) via `skia-safe` for 2D scene rasterisation (shapes, images, text, blur masks) and **wgpu** for the canvas shader pass (WGSL grading/blur shader, offscreen texture render + readback).
+- **Backend**: Rust crates for the scene XML model, keyframe/easing evaluation, effects catalog, project/settings storage, and an MCP stdio server (`crates/am-mcp`).
+
+## Workspace
+
+```
+crates/am-core    scene XML model, keyframes/easing, effects catalog, project store, settings
+crates/am-render  Skia scene renderer + wgpu canvas/WGSL shader pass
+crates/am-ui      Slint UI (app.slint)
+crates/am-mcp     MCP JSON-RPC backend over stdio
+crates/am-app     desktop binary: GUI, headless renderer, MCP mode
+assets/effects    effect definitions (copied from the Kotlin app)
+testdata          sample scenes/media
+```
+
+## Build and test
+
+```bash
+cargo test --workspace
+cargo build -p am-app
+cargo run -p am-app
+```
+
+## Run modes
+
+```bash
+# Slint + Skia + wgpu editor
+cargo run -p am-app
+
+# MCP stdio server (JSON-RPC)
+cargo run -p am-app -- --mcp
+
+# Headless render to PNG (works without a window)
+cargo run -p am-app -- --headless --scene testdata/scenes/easing.xml --time 500 --width 640 --height 360 --out build/easing-500.png
+# skip wgpu and use Skia only
+cargo run -p am-app -- --headless --no-gpu --out build/skia.png
+```
+
+`--headless` picks the Skia renderer for rasterisation and then passes the frame through the wgpu WGSL shader canvas when an adapter is available (backend status is printed; `skia+wgpu` or `skia`).
+
+## Current status
+
+This is a test branch for the rewrite; the Kotlin/Compose app in the main repository stays untouched. Working so far:
+
+- Scene XML parse/write round-trip, keyframe sampling (`cubicBezier`, bounce/elastic/step/cyclic/random easing, hold, reverse), colours, layer transforms/opacity, bookmarks/media metadata.
+- Effects catalog loader for the 272 shared effect JSON definitions.
+- Project store (XML files, atomic save) and persisted settings (`Auto` memory profile default).
+- Skia rasteriser: colour shapes (rect/roundrect/circle/triangle), images with `fill`/`fit`/`stretch`, text layers, blur effects via mask filter, scene-order layer compositing.
+- wgpu canvas: fullscreen-triangle WGSL shader with brightness/contrast/saturation/vignette/blur, offscreen render + readback.
+- Slint editor: project title, layers list, effects list (scrollable), preview image, timeline slider, playback timer, new/open/save/export PNG.
+- MCP backend: `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `list_effects`, `render_frame`.
+
+Known to be unfinished / next:
+
+- More native effects on the wgpu canvas (per-effect WGSL shaders, keyframed effect parameters).
+- Nested/group scenes, masks, video decode/playback, audio, drawing/text animation.
+- Import/export beyond PNG stills (MP4/GIF pipeline), full project format.
+- More MCP tools matching the Kotlin server.

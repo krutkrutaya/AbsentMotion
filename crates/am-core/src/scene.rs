@@ -1,0 +1,684 @@
+use crate::color::{format_color, lerp_color, parse_color};
+use crate::easing::Easing;
+use crate::xml::XmlNode;
+use serde_json::{json, Value};
+
+pub const LAYER_TAGS: [&str; 9] = [
+    "shape",
+    "text",
+    "drawing",
+    "embedScene",
+    "camera",
+    "audio",
+    "nullobj",
+    "model",
+    "light",
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keyframe {
+    pub t: f32,
+    pub v: String,
+    pub e: Option<String>,
+}
+
+pub fn keyframes_of(node: &XmlNode) -> Vec<Keyframe> {
+    node.children_named("kf")
+        .filter_map(|n| {
+            let t = n.get("t")?.parse::<f32>().ok()?;
+            Some(Keyframe {
+                t,
+                v: n.get("v").unwrap_or("").to_string(),
+                e: n.get("e").map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+fn loop_time(t: f32, start: f32, end: f32, mode: Option<&str>, pause: f32) -> f32 {
+    let mode = match mode {
+        Some("repeat") => 1,
+        Some("pingpong") => 2,
+        _ => return t,
+    };
+    let span = end - start;
+    if span <= 1e-6 || t < start {
+        return t;
+    }
+    let pause = pause.clamp(0.0, 0.95);
+    let cycle = if mode == 2 {
+        2.0 * span + pause
+    } else {
+        span + pause
+    };
+    let phase = (t - start) % cycle;
+    if phase < span {
+        start + phase
+    } else if mode == 1 || phase < span + pause {
+        end
+    } else if phase < 2.0 * span + pause {
+        start + (2.0 * span + pause - phase)
+    } else {
+        start
+    }
+}
+
+pub fn value_at(node: &XmlNode, time: f32) -> Option<String> {
+    let keys = keyframes_of(node);
+    if keys.is_empty() {
+        return node.get("value").map(str::to_string);
+    }
+    if !time.is_finite() {
+        let key = if time > 0.0 {
+            keys.last().unwrap()
+        } else {
+            keys.first().unwrap()
+        };
+        return Some(key.v.clone());
+    }
+    let first = keys.first().unwrap().t;
+    let last = keys.last().unwrap().t;
+    let pause = node
+        .get("loopPause")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let t = loop_time(time, first, last, node.get("loop"), pause);
+    if !t.is_finite() || t <= first {
+        return Some(keys.first().unwrap().v.clone());
+    }
+    if t >= last {
+        return Some(keys.last().unwrap().v.clone());
+    }
+    let next = keys.iter().position(|k| k.t > t).unwrap_or(keys.len() - 1);
+    if next == 0 {
+        return Some(keys.last().unwrap().v.clone());
+    }
+    let a = &keys[next - 1];
+    let b = &keys[next];
+    if b.t <= a.t {
+        return Some(b.v.clone());
+    }
+    let u = (t - a.t) / (b.t - a.t);
+    if b.e.as_deref() == Some("hold") {
+        return Some(a.v.clone());
+    }
+    let factor = match b.e.as_deref() {
+        None | Some("") => u,
+        Some(text) => Easing::parse(Some(text)).at(u),
+    };
+    Some(blend_values(&a.v, &b.v, factor))
+}
+
+pub fn parse_floats(text: Option<&str>, defaults: &[f32]) -> Vec<f32> {
+    let Some(text) = text else {
+        return defaults.to_vec();
+    };
+    let values: Vec<f32> = text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<f32>().ok())
+        .collect();
+    if values.is_empty() {
+        defaults.to_vec()
+    } else {
+        values
+    }
+}
+
+pub fn format_floats(values: &[f32]) -> String {
+    values
+        .iter()
+        .map(|v| {
+            if v.is_finite() {
+                format!("{v:.6}")
+            } else {
+                "0.000000".to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn parse_vector(text: &str) -> Option<Vec<f32>> {
+    let parts: Vec<&str> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    parts.iter().map(|p| p.parse::<f32>().ok()).collect()
+}
+
+pub fn blend_values(a: &str, b: &str, factor: f32) -> String {
+    if let (Some(ca), Some(cb)) = (parse_color(a), parse_color(b)) {
+        return format_color(lerp_color(ca, cb, factor));
+    }
+    if let (Some(av), Some(bv)) = (parse_vector(a), parse_vector(b)) {
+        if av.len() == bv.len() {
+            let mixed: Vec<f32> = av
+                .iter()
+                .zip(bv.iter())
+                .map(|(x, y)| x + (y - x) * factor)
+                .collect();
+            return format_floats(&mixed);
+        }
+    }
+    if factor < 0.5 {
+        a.to_string()
+    } else {
+        b.to_string()
+    }
+}
+
+fn frame_of_ms(time_ms: i64, fps: i64) -> i64 {
+    ((time_ms + 1) * fps + 999) / 1000 - 1
+}
+
+#[derive(Clone, Debug)]
+pub struct Layer {
+    pub node: XmlNode,
+    pub t: f32,
+    pub start_time: i32,
+    pub end_time: i32,
+    pub frame: i64,
+    pub fps: i64,
+}
+
+impl Layer {
+    pub fn new(node: &XmlNode, time_ms: i32, fps: i64) -> Self {
+        let start = node
+            .get("startTime")
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(0);
+        let end = node
+            .get("endTime")
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(0)
+            .max(start);
+        let length = (end - start).max(1) as f32;
+        let frame = frame_of_ms(time_ms as i64, fps.max(1));
+        let t = (time_ms - start) as f32 / length;
+        Self {
+            node: node.clone(),
+            t,
+            start_time: start,
+            end_time: end,
+            frame,
+            fps: fps.max(1),
+        }
+    }
+
+    pub fn id(&self) -> i64 {
+        self.node
+            .get("id")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.node.name
+    }
+
+    pub fn label(&self) -> String {
+        if let Some(label) = self.node.get("label") {
+            if !label.is_empty() {
+                return label.to_string();
+            }
+        }
+        if self.node.name == "text" {
+            return self.prop_text("text").unwrap_or_default();
+        }
+        format!("{} {}", self.node.name, self.id())
+    }
+
+    pub fn start_time(&self) -> i32 {
+        self.start_time
+    }
+
+    pub fn end_time(&self) -> i32 {
+        self.end_time
+    }
+
+    pub fn hidden(&self) -> bool {
+        self.node.get("hidden") == Some("true")
+    }
+
+    pub fn active_at(&self, time_ms: i32) -> bool {
+        !self.hidden() && time_ms >= self.start_time && time_ms <= self.end_time
+    }
+
+    pub fn fill_type(&self) -> &str {
+        self.node.get("fillType").unwrap_or("none")
+    }
+
+    pub fn fill_color(&self) -> u32 {
+        self.node
+            .child("fillColor")
+            .and_then(|n| value_at(n, self.t))
+            .or_else(|| self.prop_text("fillColor"))
+            .and_then(|v| parse_color(&v))
+            .unwrap_or(0xffffffff)
+    }
+
+    pub fn transform_raw(&self, name: &str) -> Option<String> {
+        let node = self.node.child("transform")?.child(name)?;
+        value_at(node, self.t)
+    }
+
+    pub fn transform(&self, name: &str, defaults: &[f32]) -> Vec<f32> {
+        parse_floats(self.transform_raw(name).as_deref(), defaults)
+    }
+
+    pub fn location(&self) -> [f32; 3] {
+        let v = self.transform("location", &[0.0, 0.0, 0.0]);
+        [
+            v.first().copied().unwrap_or(0.0),
+            v.get(1).copied().unwrap_or(0.0),
+            v.get(2).copied().unwrap_or(0.0),
+        ]
+    }
+
+    pub fn pivot(&self) -> [f32; 2] {
+        let v = self.transform("pivot", &[0.0, 0.0]);
+        [
+            v.first().copied().unwrap_or(0.0),
+            v.get(1).copied().unwrap_or(0.0),
+        ]
+    }
+
+    pub fn scale(&self) -> [f32; 2] {
+        let v = self.transform("scale", &[1.0, 1.0]);
+        [
+            v.first().copied().unwrap_or(1.0),
+            v.get(1).copied().unwrap_or(1.0),
+        ]
+    }
+
+    pub fn rotation(&self) -> f32 {
+        -self
+            .transform("rotation", &[0.0])
+            .first()
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    pub fn skew(&self) -> [f32; 2] {
+        let v = self.transform("skew", &[0.0, 0.0]);
+        [
+            v.first().copied().unwrap_or(0.0).to_degrees(),
+            v.get(1).copied().unwrap_or(0.0).to_degrees(),
+        ]
+    }
+
+    pub fn opacity(&self) -> f32 {
+        self.transform("opacity", &[1.0])
+            .first()
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0)
+    }
+
+    pub fn prop_text(&self, name: &str) -> Option<String> {
+        let property = self
+            .node
+            .children_named("property")
+            .find(|p| p.get("name") == Some(name))?;
+        value_at(property, self.t)
+    }
+
+    pub fn prop(&self, name: &str) -> Option<Vec<f32>> {
+        self.prop_text(name)
+            .map(|text| parse_floats(Some(&text), &[]))
+    }
+
+    pub fn size(&self) -> [f32; 2] {
+        let values = self.prop("size").unwrap_or_default();
+        [
+            values.first().copied().unwrap_or(100.0),
+            values.get(1).copied().unwrap_or(100.0),
+        ]
+    }
+
+    pub fn shape(&self) -> &str {
+        self.node.get("s").unwrap_or("").trim_start_matches('.')
+    }
+
+    pub fn fill_image(&self) -> Option<&str> {
+        self.node
+            .get("fillImage")
+            .or_else(|| self.node.get("fillVideo"))
+    }
+
+    pub fn media_fill_mode(&self) -> &str {
+        self.node.get("mediaFillMode").unwrap_or("fill")
+    }
+
+    pub fn effects(&self) -> Vec<&XmlNode> {
+        self.node.children_named("effect").collect()
+    }
+
+    pub fn effect_prop_text(&self, effect: &XmlNode, name: &str) -> Option<String> {
+        let property = effect
+            .children_named("property")
+            .find(|p| p.get("name") == Some(name))?;
+        value_at(property, self.t)
+    }
+
+    pub fn effect_prop(&self, effect: &XmlNode, name: &str, default: f32) -> f32 {
+        self.effect_prop_text(effect, name)
+            .and_then(|v| parse_floats(Some(&v), &[default]).first().copied())
+            .unwrap_or(default)
+    }
+
+    pub fn effect_blur_sigma(&self) -> f32 {
+        let mut sigma: f32 = 0.0;
+        for effect in self.effects() {
+            let id = effect.get("id").unwrap_or("");
+            if id == "absent.blur" || id == "blur" || id == "absent.boxblur" {
+                let strength = self.effect_prop(effect, "strength", 10.0);
+                let radius = self.effect_prop(effect, "radius", strength);
+                sigma = sigma.max((strength.max(radius) / 10.0).clamp(0.0, 64.0));
+            } else if id == "absent.softglow" || id == "absent.glow" || id == "absent.shadow" {
+                let blur = self.effect_prop(effect, "blur", 0.0);
+                sigma = sigma.max((blur / 10.0).clamp(0.0, 64.0));
+            }
+        }
+        sigma
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Scene {
+    pub node: XmlNode,
+}
+
+impl Scene {
+    pub fn new(
+        title: &str,
+        width: u32,
+        height: u32,
+        fps: u32,
+        total_time: u32,
+        bg_color: u32,
+    ) -> Self {
+        let node = XmlNode::new("scene").with_attrs([
+            ("title", title.to_string()),
+            ("width", width.to_string()),
+            ("height", height.to_string()),
+            ("exportWidth", width.to_string()),
+            ("exportHeight", height.to_string()),
+            ("precompose", "dynamicResolution".to_string()),
+            ("bgcolor", format_color(bg_color)),
+            ("totalTime", total_time.to_string()),
+            ("fps", fps.to_string()),
+            ("am", "app.absentmotion".to_string()),
+            ("amplatform", "rust".to_string()),
+            ("retime", "freeze".to_string()),
+            ("retimeAdaptFPS", "false".to_string()),
+        ]);
+        Self { node }
+    }
+
+    pub fn parse(xml: &str) -> Result<Self, String> {
+        let node = XmlNode::parse(xml)?;
+        if node.name != "scene" {
+            return Err(format!("expected <scene>, found <{}>", node.name));
+        }
+        Ok(Self { node })
+    }
+
+    pub fn to_xml(&self) -> String {
+        self.node.to_xml()
+    }
+
+    pub fn title(&self) -> String {
+        self.node.get("title").unwrap_or("").to_string()
+    }
+
+    pub fn width(&self) -> u32 {
+        self.node
+            .get("width")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1080)
+    }
+
+    pub fn height(&self) -> u32 {
+        self.node
+            .get("height")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1080)
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.node
+            .get("fps")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(30)
+    }
+
+    pub fn total_time(&self) -> u32 {
+        self.node
+            .get("totalTime")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub fn bg_color(&self) -> u32 {
+        self.node.get("bgcolor").and_then(parse_color).unwrap_or(0)
+    }
+
+    pub fn frame_start(&self, frame: i64) -> i32 {
+        (frame * 1000 / self.fps() as i64) as i32
+    }
+
+    pub fn frame_at(&self, time_ms: i32) -> i64 {
+        frame_of_ms(time_ms as i64, self.fps() as i64)
+    }
+
+    pub fn layer_nodes(&self) -> Vec<&XmlNode> {
+        self.node
+            .children
+            .iter()
+            .filter(|c| LAYER_TAGS.contains(&c.name.as_str()))
+            .collect()
+    }
+
+    pub fn layer_nodes_mut(&mut self) -> impl Iterator<Item = &mut XmlNode> {
+        self.node
+            .children
+            .iter_mut()
+            .filter(|c| LAYER_TAGS.contains(&c.name.as_str()))
+    }
+
+    pub fn layers_at(&self, time_ms: i32) -> Vec<Layer> {
+        let fps = self.fps() as i64;
+        self.layer_nodes()
+            .into_iter()
+            .map(|n| Layer::new(n, time_ms, fps))
+            .collect()
+    }
+
+    pub fn layer_node(&self, id: i64) -> Option<&XmlNode> {
+        self.layer_nodes()
+            .into_iter()
+            .find(|n| n.get("id").and_then(|v| v.parse::<i64>().ok()) == Some(id))
+    }
+
+    pub fn layer_node_mut(&mut self, id: i64) -> Option<&mut XmlNode> {
+        self.layer_nodes_mut()
+            .find(|n| n.get("id").and_then(|v| v.parse::<i64>().ok()) == Some(id))
+    }
+
+    pub fn next_id(&self) -> i64 {
+        let max = self
+            .node
+            .children
+            .iter()
+            .filter_map(|c| c.get("id").and_then(|v| v.parse::<i64>().ok()))
+            .max()
+            .unwrap_or(1000);
+        max + 1
+    }
+
+    pub fn add_shape(
+        &mut self,
+        label: &str,
+        size: [f32; 2],
+        location: [f32; 3],
+        color: u32,
+    ) -> i64 {
+        let id = self.next_id();
+        let start = 0;
+        let end = self.total_time().max(1000) as i32;
+        let node = XmlNode::new("shape")
+            .with_attrs([
+                ("id", id.to_string()),
+                ("label", label.to_string()),
+                ("startTime", start.to_string()),
+                ("endTime", end.to_string()),
+                ("fillType", "color".to_string()),
+                ("mediaFillMode", "fill".to_string()),
+                ("s", ".rect".to_string()),
+            ])
+            .with_child(
+                "transform",
+                Some(XmlNode::new("transform").with_child(
+                    "location",
+                    Some(XmlNode::new("location").with_attr("value", &format_floats(&location))),
+                )),
+            )
+            .with_child(
+                "fillColor",
+                Some(XmlNode::new("fillColor").with_attr("value", &format_color(color))),
+            )
+            .with_child(
+                "property",
+                Some(XmlNode::new("property").with_attrs([
+                    ("name", "size".to_string()),
+                    ("type", "vec2".to_string()),
+                    ("value", format_floats(&size)),
+                ])),
+            );
+        self.node.children.push(node);
+        id
+    }
+
+    pub fn remove_layer(&mut self, id: i64) -> bool {
+        let before = self.node.children.len();
+        self.node.children.retain(|c| {
+            !(LAYER_TAGS.contains(&c.name.as_str())
+                && c.get("id").and_then(|v| v.parse::<i64>().ok()) == Some(id))
+        });
+        self.node.children.len() != before
+    }
+
+    pub fn set_layer_hidden(&mut self, id: i64, hidden: bool) -> bool {
+        if let Some(node) = self.layer_node_mut(id) {
+            let updated = node.with("hidden", if hidden { Some("true") } else { None });
+            *node = updated;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn with_title(&self, title: &str) -> Self {
+        Self {
+            node: self.node.with("title", Some(title)),
+        }
+    }
+
+    pub fn summary(&self) -> Value {
+        let layers: Vec<Value> = self
+            .layers_at(0)
+            .iter()
+            .map(|layer| {
+                json!({
+                    "id": layer.id(),
+                    "kind": layer.kind(),
+                    "label": layer.label(),
+                    "startTime": layer.start_time(),
+                    "endTime": layer.end_time(),
+                    "hidden": layer.hidden(),
+                })
+            })
+            .collect();
+        json!({
+            "title": self.title(),
+            "width": self.width(),
+            "height": self.height(),
+            "fps": self.fps(),
+            "totalTime": self.total_time(),
+            "layers": layers,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Test" width="640" height="360" bgcolor="#ff101820" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform>
+      <location>
+        <kf t="0" v="100,100,0" />
+        <kf t="1" v="300,100,0" e="linear" />
+      </location>
+      <opacity value="0.5" />
+    </transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="80,60" />
+    <effect id="absent.blur"><property name="strength" value="20" /></effect>
+  </shape>
+</scene>
+"##;
+
+    #[test]
+    fn parses_scene_and_samples_keyframes() {
+        let scene = Scene::parse(SAMPLE).unwrap();
+        assert_eq!(scene.title(), "Test");
+        assert_eq!(scene.width(), 640);
+        assert_eq!(scene.fps(), 30);
+        assert_eq!(scene.bg_color(), 0xff101820);
+        let layers = scene.layers_at(500);
+        assert_eq!(layers.len(), 1);
+        let layer = &layers[0];
+        assert_eq!(layer.id(), 1);
+        assert_eq!(layer.label(), "Box");
+        let loc = layer.location();
+        assert!((loc[0] - 200.0).abs() < 1.0);
+        assert!((loc[1] - 100.0).abs() < 0.01);
+        assert!((layer.opacity() - 0.5).abs() < 0.01);
+        assert_eq!(layer.fill_color(), 0xffff0000);
+        assert_eq!(layer.size(), [80.0, 60.0]);
+        assert!(layer.effect_blur_sigma() > 0.0);
+    }
+
+    #[test]
+    fn adds_and_removes_layers_and_round_trips_xml() {
+        let mut scene = Scene::new("New", 320, 180, 30, 500, 0xff000000);
+        let id = scene.add_shape("Red", [100.0, 50.0], [160.0, 90.0, 0.0], 0xffff0000);
+        assert_eq!(scene.layers_at(0).len(), 1);
+        let xml = scene.to_xml();
+        let parsed = Scene::parse(&xml).unwrap();
+        assert_eq!(parsed.summary()["layers"][0]["id"], id);
+        assert!(scene.set_layer_hidden(id, true));
+        assert!(scene.layers_at(0)[0].hidden());
+        assert!(scene.remove_layer(id));
+        assert!(scene.layers_at(0).is_empty());
+    }
+
+    #[test]
+    fn blends_vectors_and_colors_linearly() {
+        assert_eq!(
+            blend_values("0,0,0", "10,20,30", 0.5),
+            "5.000000,10.000000,15.000000"
+        );
+        assert_eq!(blend_values("#ff000000", "#ffffffff", 0.5), "#ff808080");
+    }
+}

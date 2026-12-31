@@ -1,0 +1,156 @@
+import { Button, ScrollView, Slider } from "std-widgets.slint";
+
+export struct LayerItem {
+    id: string,
+    title: string,
+    kind: string,
+    selected: bool,
+}
+
+export component AppWindow inherits Window {
+    title: "AbsentMotion (Rust)";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: #12151f;
+
+    in property <image> preview;
+    in property <string> project-title;
+    in property <string> status-text;
+    in property <bool> playing;
+    in property <float> current-frame;
+    in property <float> total-frames;
+    in property <string> time-label;
+    in property <[LayerItem]> layer-items;
+    in property <[string]> effect-items;
+    in property <string> selected-effect;
+
+    callback new-project();
+    callback open-project();
+    callback save-project();
+    callback toggle-play();
+    callback timeline-changed(float);
+    callback layer-picked(string);
+    callback effect-picked(string);
+    callback export-png();
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 6px;
+            Text {
+                text: root.project-title;
+                color: #e8ecf5;
+                vertical-alignment: center;
+                min-width: 140px;
+                overflow: elide;
+            }
+            Button { text: "New"; clicked => { root.new-project(); } }
+            Button { text: "Open"; clicked => { root.open-project(); } }
+            Button { text: "Save"; clicked => { root.save-project(); } }
+            Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
+            Button { text: "Export PNG"; clicked => { root.export-png(); } }
+            Text {
+                text: root.status-text;
+                color: #8a93a8;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Rectangle {
+                width: 220px;
+                background: #171b26;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    Text { text: "Layers"; color: #e8ecf5; font-weight: 700; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for item in root.layer-items : Rectangle {
+                                height: 32px;
+                                background: item.selected ? #2a3448 : transparent;
+                                border-radius: 4px;
+                                Text {
+                                    text: item.title;
+                                    color: #d8deea;
+                                    x: 8px;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.layer-picked(item.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Rectangle {
+                    background: #07090e;
+                    clip: true;
+                    Image {
+                        source: root.preview;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: contain;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Slider {
+                        horizontal-stretch: 1;
+                        minimum: 0;
+                        maximum: max(1, root.total-frames);
+                        value: root.current-frame;
+                        changed => { root.timeline-changed(self.value); }
+                    }
+                    Text {
+                        text: root.time-label;
+                        color: #8a93a8;
+                        vertical-alignment: center;
+                        min-width: 90px;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 240px;
+                background: #171b26;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    Text { text: "Effects"; color: #e8ecf5; font-weight: 700; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for effect in root.effect-items : Rectangle {
+                                height: 28px;
+                                background: root.selected-effect == effect ? #2a3448 : #1d2230;
+                                border-radius: 4px;
+                                Text {
+                                    text: effect;
+                                    color: #c8d0e0;
+                                    x: 8px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                TouchArea { clicked => { root.effect-picked(effect); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

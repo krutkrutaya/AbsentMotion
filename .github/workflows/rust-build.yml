@@ -1,0 +1,59 @@
+name: rust-build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libfontconfig1-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Build app
+        run: cargo build --release -p am-app --locked
+      - name: Headless render smoke test
+        run: |
+          ./target/release/am-app --headless --scene testdata/scenes/easing.xml --time 500 --width 320 --height 180 --out build/ci-smoke.png
+          test -s build/ci-smoke.png
+
+  rust-build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        shell: pwsh
+        run: cargo fmt --all -- --check
+      - name: Test workspace
+        shell: pwsh
+        run: cargo test --workspace --locked
+      - name: Build app
+        shell: pwsh
+        run: cargo build --release -p am-app --locked
+      - name: Headless render smoke test
+        shell: pwsh
+        run: |
+          .\target\release\am-app.exe --headless --scene testdata\scenes\easing.xml --time 500 --width 320 --height 180 --out build\ci-smoke.png
+          if (-not (Test-Path build\ci-smoke.png)) { exit 1 }

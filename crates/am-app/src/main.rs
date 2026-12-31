@@ -1,0 +1,492 @@
+use am_core::{EffectCatalog, ProjectStore, Scene, XmlNode};
+use am_mcp::McpServer;
+use am_render::{FrameBuffer, HybridRenderer};
+use am_ui::{
+    AppWindow, ComponentHandle, Image, LayerItem, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel,
+};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const PREVIEW_WIDTH: u32 = 640;
+const PREVIEW_HEIGHT: u32 = 360;
+
+struct AppState {
+    base_dir: PathBuf,
+    store: ProjectStore,
+    renderer: HybridRenderer,
+    project_id: String,
+    scene: Scene,
+    time_ms: i32,
+    playing: bool,
+    selected_layer: Option<i64>,
+    selected_effect: Option<String>,
+    effects_model: ModelRc<slint::SharedString>,
+    status: String,
+}
+
+impl AppState {
+    fn load_or_create(base_dir: PathBuf) -> Self {
+        let store = ProjectStore::new(base_dir.join("build/rust-projects"));
+        let catalog = EffectCatalog::load_dir(&base_dir.join("assets/effects")).unwrap_or_default();
+        let renderer = HybridRenderer::new(true);
+        let (project_id, scene) = match store.list().into_iter().next() {
+            Some(info) => match store.load(&info.id) {
+                Ok(scene) => (info.id, scene),
+                Err(_) => ("demo".to_string(), demo_scene()),
+            },
+            None => {
+                let scene = demo_scene();
+                let _ = store.save("demo", &scene);
+                ("demo".to_string(), scene)
+            }
+        };
+        let status = format!(
+            "{} renderer | {} effects",
+            renderer.backend_name(),
+            catalog.effects.len()
+        );
+        let effects: Vec<slint::SharedString> = catalog
+            .effects
+            .iter()
+            .map(|e| e.id.clone().into())
+            .collect();
+        let effects_model = ModelRc::new(VecModel::from(effects));
+        Self {
+            base_dir,
+            store,
+            renderer,
+            project_id,
+            scene,
+            time_ms: 0,
+            playing: false,
+            selected_layer: None,
+            selected_effect: None,
+            effects_model,
+            status,
+        }
+    }
+
+    fn render(&mut self, width: u32, height: u32) -> Option<FrameBuffer> {
+        match self.renderer.render(
+            &self.scene,
+            self.time_ms,
+            width,
+            height,
+            Some(&self.base_dir),
+        ) {
+            Ok(frame) => Some(frame),
+            Err(e) => {
+                self.status = format!("render failed: {e}");
+                None
+            }
+        }
+    }
+
+    fn new_project(&mut self) {
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let id = format!("project-{millis}");
+        let scene = demo_scene();
+        if let Err(e) = self.store.save(&id, &scene) {
+            self.status = format!("new project failed: {e}");
+            return;
+        }
+        self.project_id = id;
+        self.scene = scene;
+        self.time_ms = 0;
+        self.selected_layer = None;
+        self.selected_effect = None;
+        self.playing = false;
+        self.status = format!("created {}", self.project_id);
+    }
+
+    fn open_next_project(&mut self) {
+        let projects = self.store.list();
+        if projects.is_empty() {
+            self.status = "no projects on disk".to_string();
+            return;
+        }
+        let next = projects
+            .iter()
+            .position(|p| p.id == self.project_id)
+            .map(|i| (i + 1) % projects.len())
+            .unwrap_or(0);
+        let id = projects[next].id.clone();
+        match self.store.load(&id) {
+            Ok(scene) => {
+                self.project_id = id;
+                self.scene = scene;
+                self.time_ms = 0;
+                self.selected_layer = None;
+                self.selected_effect = None;
+                self.playing = false;
+                self.status = format!("opened {}", self.project_id);
+            }
+            Err(e) => self.status = format!("open failed: {e}"),
+        }
+    }
+
+    fn save_project(&mut self) {
+        match self.store.save(&self.project_id, &self.scene) {
+            Ok(path) => self.status = format!("saved {}", path.display()),
+            Err(e) => self.status = format!("save failed: {e}"),
+        }
+    }
+
+    fn toggle_play(&mut self) {
+        self.playing = !self.playing;
+        self.status = if self.playing {
+            "playing".to_string()
+        } else {
+            "paused".to_string()
+        };
+    }
+
+    fn set_frame_slider(&mut self, value: f32) {
+        let total = self.scene.total_time().max(1) as f32;
+        let max_frame = self.scene.fps().max(1) as f32 * total / 1000.0;
+        let ratio = if max_frame > 0.0 {
+            (value / max_frame).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.time_ms = (ratio * total).round() as i32;
+    }
+
+    fn pick_layer(&mut self, id: &str) {
+        if let Ok(id) = id.parse::<i64>() {
+            if self.scene.layer_node(id).is_some() {
+                self.selected_layer = Some(id);
+                self.status = format!("layer {id} selected");
+            }
+        }
+    }
+
+    fn pick_effect(&mut self, effect_id: &str) {
+        self.selected_effect = Some(effect_id.to_string());
+        let Some(layer_id) = self.selected_layer else {
+            self.status = format!("{effect_id} selected; pick a layer first");
+            return;
+        };
+        let Some(node) = self.scene.layer_node_mut(layer_id) else {
+            self.status = "selected layer disappeared".to_string();
+            return;
+        };
+        let effect = XmlNode::new("effect").with_attrs([
+            ("id", effect_id.to_string()),
+            ("locallyApplied", "true".to_string()),
+        ]);
+        if !node
+            .children
+            .iter()
+            .any(|c| c.name == "effect" && c.get("id") == Some(effect_id))
+        {
+            node.children.push(effect);
+        }
+        self.status = format!("applied {effect_id} to layer {layer_id}");
+    }
+
+    fn export_png(&mut self) {
+        let width = self.scene.width().clamp(16, 3840);
+        let height = self.scene.height().clamp(16, 3840);
+        let path = self.base_dir.join(format!(
+            "build/rust-export-{}-{}.png",
+            self.project_id, self.time_ms
+        ));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match self.renderer.render(
+            &self.scene,
+            self.time_ms,
+            width,
+            height,
+            Some(&self.base_dir),
+        ) {
+            Ok(frame) => match frame.save_png(&path) {
+                Ok(()) => self.status = format!("exported {}", path.display()),
+                Err(e) => self.status = format!("export failed: {e}"),
+            },
+            Err(e) => self.status = format!("export failed: {e}"),
+        }
+    }
+}
+
+fn demo_scene() -> Scene {
+    let mut scene = Scene::new("Rust Demo", 1280, 720, 60, 3000, 0xff10131c);
+    scene.add_shape("Red box", [320.0, 220.0], [400.0, 360.0, 0.0], 0xffee4767);
+    scene.add_shape("Green box", [260.0, 260.0], [640.0, 360.0, 0.0], 0xff3ddc97);
+    scene.add_shape("Blue box", [320.0, 220.0], [880.0, 360.0, 0.0], 0xff4e8cff);
+    scene
+}
+
+fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
+    let layers: Vec<LayerItem> = state
+        .scene
+        .layers_at(state.time_ms)
+        .iter()
+        .map(|layer| LayerItem {
+            id: layer.id().to_string().into(),
+            title: layer.label().into(),
+            kind: layer.kind().to_string().into(),
+            selected: state.selected_layer == Some(layer.id()),
+        })
+        .collect();
+    window.set_layer_items(ModelRc::new(VecModel::from(layers)));
+    window.set_selected_effect(state.selected_effect.clone().unwrap_or_default().into());
+}
+
+fn update_preview(window: &AppWindow, state: &mut AppState) {
+    if let Some(frame) = state.render(PREVIEW_WIDTH, PREVIEW_HEIGHT) {
+        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            &frame.rgba,
+            frame.width,
+            frame.height,
+        );
+        window.set_preview(Image::from_rgba8(pixels));
+    }
+    window.set_status_text(state.status.clone().into());
+}
+
+fn update_ui(window: &AppWindow, state: &mut AppState) {
+    window.set_project_title(state.scene.title().into());
+    window.set_playing(state.playing);
+    window.set_effect_items(state.effects_model.clone());
+    let total = state.scene.total_time().max(1);
+    let frame = state.scene.frame_at(state.time_ms).max(0) as f32;
+    window.set_total_frames(total as f32);
+    window.set_current_frame(frame);
+    window.set_time_label(format!("{} / {} ms", state.time_ms, total).into());
+    update_layers_and_effects(window, state);
+    update_preview(window, state);
+}
+
+fn update_playback(window: &AppWindow, state: &mut AppState) {
+    let total = state.scene.total_time().max(1);
+    let frame = state.scene.frame_at(state.time_ms).max(0) as f32;
+    window.set_current_frame(frame);
+    window.set_time_label(format!("{} / {} ms", state.time_ms, total).into());
+    update_preview(window, state);
+}
+
+fn refresh(weak: &slint::Weak<AppWindow>, state: &Rc<RefCell<AppState>>) {
+    if let Some(window) = weak.upgrade() {
+        let mut state = state.borrow_mut();
+        update_ui(&window, &mut state);
+    }
+}
+
+fn refresh_playback(weak: &slint::Weak<AppWindow>, state: &Rc<RefCell<AppState>>) {
+    if let Some(window) = weak.upgrade() {
+        let mut state = state.borrow_mut();
+        update_playback(&window, &mut state);
+    }
+}
+
+fn run_gui() -> Result<(), String> {
+    let state = Rc::new(RefCell::new(AppState::load_or_create(find_base_dir())));
+    let window = AppWindow::new().map_err(|e| format!("slint window: {e}"))?;
+    let weak = window.as_weak();
+
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_new_project(move || {
+            state.borrow_mut().new_project();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_open_project(move || {
+            state.borrow_mut().open_next_project();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_save_project(move || {
+            state.borrow_mut().save_project();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_toggle_play(move || {
+            state.borrow_mut().toggle_play();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_timeline_changed(move |value| {
+            state.borrow_mut().set_frame_slider(value);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_layer_picked(move |id| {
+            state.borrow_mut().pick_layer(&id);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_effect_picked(move |effect| {
+            state.borrow_mut().pick_effect(&effect);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_export_png(move || {
+            state.borrow_mut().export_png();
+            refresh(&weak, &state);
+        });
+    }
+
+    refresh(&weak, &state);
+
+    let timer = slint::Timer::default();
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(33),
+            move || {
+                let playing = {
+                    let mut state = state.borrow_mut();
+                    if !state.playing {
+                        false
+                    } else {
+                        let total = state.scene.total_time().max(1) as i32;
+                        state.time_ms = (state.time_ms + 33) % total;
+                        true
+                    }
+                };
+                if playing {
+                    refresh_playback(&weak, &state);
+                }
+            },
+        );
+    }
+
+    window.run().map_err(|e| format!("slint run: {e}"))?;
+    drop(timer);
+    Ok(())
+}
+
+fn find_base_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("AM_BASE_DIR") {
+        let path = PathBuf::from(dir);
+        if path.join("assets/effects").is_dir() {
+            return path.canonicalize().unwrap_or(path);
+        }
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    for candidate in [
+        cwd.clone(),
+        cwd.join(".."),
+        cwd.join("../.."),
+        cwd.join("../../.."),
+    ] {
+        if candidate.join("assets/effects").is_dir() {
+            return candidate.canonicalize().unwrap_or(candidate);
+        }
+    }
+    cwd
+}
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn run_headless(args: &[String]) -> Result<(), String> {
+    let base = find_base_dir();
+    let scene = match arg_value(args, "--scene") {
+        Some(path) => {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+            Scene::parse(&text)?
+        }
+        None => demo_scene(),
+    };
+    let time_ms = arg_value(args, "--time")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let width = arg_value(args, "--width")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(scene.width());
+    let height = arg_value(args, "--height")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(scene.height());
+    let out = arg_value(args, "--out").unwrap_or_else(|| "build/rust-headless.png".to_string());
+    let renderer = HybridRenderer::new(!args.iter().any(|a| a == "--no-gpu"));
+    let frame = renderer.render(&scene, time_ms, width, height, Some(Path::new(&base)))?;
+    let out_path = if Path::new(&out).is_absolute() {
+        PathBuf::from(&out)
+    } else {
+        base.join(&out)
+    };
+    frame.save_png(&out_path)?;
+    println!(
+        "rendered '{}' at {} ms, {}x{}, backend {} -> {}",
+        scene.title(),
+        time_ms,
+        width,
+        height,
+        renderer.backend_name(),
+        out_path.display()
+    );
+    Ok(())
+}
+
+fn run_mcp() -> Result<(), String> {
+    let base = find_base_dir();
+    let store = ProjectStore::new(base.join("build/rust-projects"));
+    let catalog = EffectCatalog::load_dir(&base.join("shared/assets/effects")).ok();
+    let server = McpServer::new(store, base, catalog);
+    server.run_stdio()
+}
+
+fn print_help() {
+    println!("AbsentMotion Rust rewrite");
+    println!("  am-app                      start the Slint + Skia + wgpu editor");
+    println!("  am-app --mcp                run the MCP backend over stdio");
+    println!("  am-app --headless [--scene file.xml] [--time ms] [--width n] [--height n] [--out file.png] [--no-gpu]");
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_help();
+        return;
+    }
+    let result = if args.iter().any(|a| a == "--mcp") {
+        run_mcp()
+    } else if args.iter().any(|a| a == "--headless") {
+        run_headless(&args)
+    } else {
+        run_gui()
+    };
+    if let Err(error) = result {
+        eprintln!("am-app: {error}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,250 @@
+use am_core::Scene;
+use std::path::Path;
+
+pub mod skia_renderer;
+pub mod wgpu_renderer;
+
+pub use skia_renderer::{render_scene_skia, render_scene_skia_with_base, SkiaRenderOptions};
+pub use wgpu_renderer::{ShaderParams, WgpuCanvas};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl FrameBuffer {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            rgba: vec![0; (width as usize) * (height as usize) * 4],
+        }
+    }
+
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        if x >= self.width || y >= self.height {
+            return [0, 0, 0, 0];
+        }
+        let idx = ((y * self.width + x) * 4) as usize;
+        [
+            self.rgba[idx],
+            self.rgba[idx + 1],
+            self.rgba[idx + 2],
+            self.rgba[idx + 3],
+        ]
+    }
+
+    pub fn set_pixel(&mut self, x: u32, y: u32, value: [u8; 4]) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = ((y * self.width + x) * 4) as usize;
+        self.rgba[idx..idx + 4].copy_from_slice(&value);
+    }
+
+    pub fn save_png(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+        }
+        let file = std::fs::File::create(path)
+            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| format!("png header: {e}"))?;
+        writer
+            .write_image_data(&self.rgba)
+            .map_err(|e| format!("png data: {e}"))?;
+        Ok(())
+    }
+}
+
+pub struct HybridRenderer {
+    canvas: Option<WgpuCanvas>,
+    pub params: ShaderParams,
+}
+
+impl HybridRenderer {
+    pub fn new(prefer_wgpu: bool) -> Self {
+        let canvas = if prefer_wgpu {
+            WgpuCanvas::new().ok()
+        } else {
+            None
+        };
+        Self {
+            canvas,
+            params: ShaderParams::default(),
+        }
+    }
+
+    pub fn backend_name(&self) -> &'static str {
+        if self.canvas.is_some() {
+            "skia+wgpu"
+        } else {
+            "skia"
+        }
+    }
+
+    pub fn has_gpu(&self) -> bool {
+        self.canvas.is_some()
+    }
+
+    pub fn render(
+        &self,
+        scene: &Scene,
+        time_ms: i32,
+        width: u32,
+        height: u32,
+        base_dir: Option<&Path>,
+    ) -> Result<FrameBuffer, String> {
+        let frame = render_scene_skia_with_base(scene, time_ms, width, height, base_dir)?;
+        match &self.canvas {
+            Some(canvas) => canvas.apply(&frame, &self.params),
+            None => Ok(frame),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use am_core::Scene;
+
+    fn scene_xml() -> &'static str {
+        r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Render" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Red box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform>
+      <location value="100,50,0" />
+    </transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="100,50" />
+  </shape>
+</scene>
+"##
+    }
+
+    #[test]
+    fn skia_renderer_draws_a_red_rectangle_on_black() {
+        let scene = Scene::parse(scene_xml()).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 100).unwrap();
+        assert_eq!(frame.width, 200);
+        assert_eq!(frame.height, 100);
+        let center = frame.pixel(100, 50);
+        assert!(
+            center[0] > 200 && center[1] < 30 && center[2] < 30,
+            "center pixel = {center:?}"
+        );
+        let corner = frame.pixel(5, 5);
+        assert!(
+            corner[0] < 30 && corner[1] < 30 && corner[2] < 30,
+            "corner pixel = {corner:?}"
+        );
+    }
+
+    #[test]
+    fn skia_renderer_honours_opacity_and_time() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Fade" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Red" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform>
+      <location value="50,50,0" />
+      <opacity>
+        <kf t="0" v="0" />
+        <kf t="1" v="1" e="linear" />
+      </opacity>
+    </transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="100,100" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let start = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let end = render_scene_skia(&scene, 1000, 100, 100).unwrap();
+        assert!(start.pixel(50, 50)[0] < end.pixel(50, 50)[0]);
+        assert!(end.pixel(50, 50)[0] > 200);
+    }
+
+    #[test]
+    fn layer_order_follows_scene_order_not_layer_ids() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Order" width="40" height="40" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="10" label="Red first" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="20,20,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="40,40" />
+  </shape>
+  <shape id="2" label="Blue second" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="20,20,0" /></transform>
+    <fillColor value="#ff0000ff" />
+    <property name="size" type="vec2" value="40,40" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 40, 40).unwrap();
+        let p = frame.pixel(20, 20);
+        assert!(
+            p[2] > 200 && p[0] < 30,
+            "top layer should be blue (scene order), got {p:?}"
+        );
+    }
+
+    #[test]
+    fn media_fill_crops_while_fit_letterboxes() {
+        let path = std::env::temp_dir().join(format!("am-render-media-{}.png", std::process::id()));
+        {
+            let file = std::fs::File::create(&path).unwrap();
+            let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 100, 50);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let mut data = vec![0u8; 100 * 50 * 4];
+            for y in 0..50 {
+                for x in 0..100 {
+                    let idx = (y * 100 + x) * 4;
+                    if x < 50 {
+                        data[idx] = 255;
+                    } else {
+                        data[idx + 2] = 255;
+                    }
+                    data[idx + 3] = 255;
+                }
+            }
+            writer.write_image_data(&data).unwrap();
+        }
+        let escaped = path.to_string_lossy().replace('\\', "/");
+        let xml = format!(
+            r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Media" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Fit" startTime="0" endTime="1000" fillType="media" mediaFillMode="fit" s=".rect" fillImage="{p}">
+    <transform><location value="50,50,0" /></transform>
+    <property name="size" type="vec2" value="100,100" />
+  </shape>
+</scene>
+"##,
+            p = escaped
+        );
+        let scene = Scene::parse(&xml).unwrap();
+        let fit = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        assert!(
+            fit.pixel(50, 5)[0] < 30,
+            "fit should letterbox the top: {:?}",
+            fit.pixel(50, 5)
+        );
+        let xml_fill = xml.replace("mediaFillMode=\"fit\"", "mediaFillMode=\"fill\"");
+        let scene = Scene::parse(&xml_fill).unwrap();
+        let fill = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let top = fill.pixel(25, 5);
+        assert!(top[0] > 200, "fill should cover the top: {top:?}");
+        let _ = std::fs::remove_file(&path);
+    }
+}
