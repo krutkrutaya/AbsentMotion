@@ -51,13 +51,13 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 - Effects catalog loader for the 272 shared effect JSON definitions.
 - Project store (XML files, atomic save) and persisted settings (`Auto` memory profile default).
 - Skia rasteriser: colour shapes (rect/roundrect/circle/triangle), images with `fill`/`fit`/`stretch`, text layers, blur effects via mask filter, scene-order layer compositing.
-- wgpu canvas: fullscreen-triangle WGSL shader with brightness/contrast/saturation/vignette/blur, offscreen render + readback.
+- wgpu canvas: per-effect WGSL pipelines on offscreen ping-pong textures (separable box blur, glow/bloom, brightness/contrast/saturation/vignette grade); parameters come from active layers' `<effect>` nodes via `effect_passes_from_scene`; fullscreen-triangle shaders + readback.
 - Slint editor: project title, layers list, effects list (scrollable), preview image, timeline slider, playback timer, new/open/save/export PNG.
 - MCP backend: `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer`, `delete_layer`, `add_effect`, `set_effect`, `list_effects`, `render_frame`.
 
 Known to be unfinished / next:
 
-- More native effects on the wgpu canvas (per-effect WGSL shaders, keyframed effect parameters).
+- More native effects on the wgpu canvas (chromatic/pixelate/hue/invert/etc. WGSL passes; per-layer offscreen application).
 - Video decode/playback, audio, drawing/text animation, more native effect shaders.
 - Import/export beyond PNG stills (MP4/GIF pipeline), full project format.
 - More MCP tools matching the Kotlin server.
