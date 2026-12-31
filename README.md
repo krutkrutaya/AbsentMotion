@@ -58,6 +58,6 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 Known to be unfinished / next:
 
 - More native effects on the wgpu canvas (per-effect WGSL shaders, keyframed effect parameters).
-- Nested/group scenes, masks, video decode/playback, audio, drawing/text animation.
+- Video decode/playback, audio, drawing/text animation, more native effect shaders.
 - Import/export beyond PNG stills (MP4/GIF pipeline), full project format.
 - More MCP tools matching the Kotlin server.

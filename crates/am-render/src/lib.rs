@@ -247,4 +247,150 @@ mod tests {
         assert!(top[0] > 200, "fill should cover the top: {top:?}");
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn nested_group_is_centred_on_its_layer_location() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Group" width="200" height="200" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <embedScene id="1" label="Group" startTime="0" endTime="1000">
+    <transform><location value="100,100,0" /></transform>
+    <scene title="" width="200" height="200" bgcolor="#00000000" totalTime="1000" fps="30">
+      <shape id="2" label="Inner" startTime="0" endTime="1000" fillType="color" s=".rect">
+        <transform><location value="50,50,0" /></transform>
+        <fillColor value="#ffff0000" />
+        <property name="size" type="vec2" value="40,40" />
+      </shape>
+    </scene>
+  </embedScene>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 200).unwrap();
+        let center = frame.pixel(50, 50);
+        assert!(
+            center[0] > 200 && center[1] < 30 && center[2] < 30,
+            "inner shape missed its group position: {center:?}"
+        );
+        let away = frame.pixel(150, 150);
+        assert!(
+            away[0] < 30 && away[1] < 30 && away[2] < 30,
+            "unexpected group pixel: {away:?}"
+        );
+    }
+
+    #[test]
+    fn nested_group_loops_its_inner_time() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Loop" width="200" height="200" bgcolor="#ff000000" totalTime="2000" fps="30">
+  <embedScene id="1" label="Group" startTime="0" endTime="2000">
+    <transform><location value="100,100,0" /></transform>
+    <scene title="" width="200" height="200" bgcolor="#00000000" totalTime="1000" fps="30" retime="loop" retimeIn="0" retimeOut="1000">
+      <shape id="2" label="Mover" startTime="0" endTime="1000" fillType="color" s=".rect">
+        <transform>
+          <location>
+            <kf t="0" v="20,100,0" />
+            <kf t="1" v="80,100,0" e="linear" />
+          </location>
+        </transform>
+        <fillColor value="#ff00ff00" />
+        <property name="size" type="vec2" value="10,10" />
+      </shape>
+    </scene>
+  </embedScene>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let looped = render_scene_skia(&scene, 1200, 200, 200).unwrap();
+        let first = looped.pixel(32, 100);
+        assert!(
+            first[1] > 180 && first[0] < 40,
+            "looped inner shape should be at x=32 at outer 1200ms: {first:?}"
+        );
+        let end = looped.pixel(80, 100);
+        assert!(
+            end[1] < 40,
+            "inner shape should not be at x=80 at 1200ms: {end:?}"
+        );
+        let wrapped = render_scene_skia(&scene, 1000, 200, 200).unwrap();
+        assert!(
+            wrapped.pixel(20, 100)[1] > 180,
+            "inner time should wrap to 0 at outer 1000ms: {:?}",
+            wrapped.pixel(20, 100)
+        );
+    }
+
+    #[test]
+    fn child_layers_inherit_the_parent_transform() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Parent" width="200" height="200" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <nullobj id="1" label="Parent" startTime="0" endTime="1000">
+    <transform>
+      <location value="100,100,0" />
+      <scale value="2,2" />
+    </transform>
+  </nullobj>
+  <shape id="2" label="Child" startTime="0" endTime="1000" fillType="color" s=".rect" parent="1">
+    <transform><location value="25,0,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="10,10" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 200).unwrap();
+        let moved = frame.pixel(150, 100);
+        assert!(
+            moved[0] > 200 && moved[1] < 30,
+            "child should be scaled and moved by parent: {moved:?}"
+        );
+        let unscaled = frame.pixel(125, 100);
+        assert!(
+            unscaled[0] < 30,
+            "child should not stay at the unscaled position: {unscaled:?}"
+        );
+
+        let hidden_xml = xml.replace("<nullobj id=\"1\"", "<nullobj hidden=\"true\" id=\"1\"");
+        let hidden = Scene::parse(&hidden_xml).unwrap();
+        let frame = render_scene_skia(&hidden, 0, 200, 200).unwrap();
+        assert!(
+            frame.pixel(150, 100)[0] < 30,
+            "child of a hidden parent must be hidden: {:?}",
+            frame.pixel(150, 100)
+        );
+    }
+
+    #[test]
+    fn clipping_mask_clips_the_attached_layer_to_the_base_shape() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Mask" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Mask base" startTime="0" endTime="1000" fillType="color" s=".circle">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="60,60" />
+  </shape>
+  <shape id="2" label="Masked" startTime="0" endTime="1000" fillType="color" s=".rect" clippingMask="true">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff0000ff" />
+    <property name="size" type="vec2" value="100,20" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let center = frame.pixel(50, 50);
+        assert!(
+            center[2] > 200 && center[0] < 40,
+            "masked layer should be visible inside the mask base: {center:?}"
+        );
+        let above = frame.pixel(50, 25);
+        assert!(
+            above[0] > 180 && above[2] < 40,
+            "mask base should show where the masked rect is absent: {above:?}"
+        );
+        let outside = frame.pixel(5, 50);
+        assert!(
+            outside[0] < 30 && outside[2] < 30,
+            "masked layer should not show outside the base shape: {outside:?}"
+        );
+    }
 }

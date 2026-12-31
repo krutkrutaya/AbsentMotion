@@ -359,6 +359,26 @@ impl Layer {
         self.node.children_named("effect").collect()
     }
 
+    pub fn parent_id(&self) -> Option<i64> {
+        self.node.get("parent").and_then(|v| v.parse().ok())
+    }
+
+    pub fn is_clipping_mask(&self) -> bool {
+        self.node.get("clippingMask") == Some("true")
+    }
+
+    pub fn nested_node(&self) -> Option<&XmlNode> {
+        if self.node.name == "embedScene" {
+            self.node.child("scene")
+        } else {
+            None
+        }
+    }
+
+    pub fn nested_scene(&self) -> Option<Scene> {
+        self.nested_node().map(|node| Scene { node: node.clone() })
+    }
+
     pub fn effect_prop_text(&self, effect: &XmlNode, name: &str) -> Option<String> {
         let property = effect
             .children_named("property")

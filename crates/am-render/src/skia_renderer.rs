@@ -1,8 +1,8 @@
 use crate::FrameBuffer;
 use am_core::{Layer, Scene};
 use skia_safe::{
-    canvas::SrcRectConstraint, surfaces, Color, Data, FilterMode, Image, MipmapMode, Paint,
-    PaintStyle, RRect, Rect, SamplingOptions, Surface,
+    canvas::SrcRectConstraint, surfaces, BlendMode, Color, Data, FilterMode, Image, MipmapMode,
+    Paint, PaintStyle, RRect, Rect, SamplingOptions, Surface,
 };
 use std::path::Path;
 
@@ -19,6 +19,12 @@ impl Default for SkiaRenderOptions {
             draw_text: true,
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct DrawStyle {
+    opacity: Option<f32>,
+    blend: Option<BlendMode>,
 }
 
 pub fn render_scene_skia(
@@ -74,15 +80,7 @@ pub fn render_scene_skia_with_options(
     canvas.scale((fit, fit));
 
     let layers = scene.layers_at(time_ms);
-    for layer in &layers {
-        if !layer.active_at(time_ms) || layer.hidden() {
-            continue;
-        }
-        if matches!(layer.kind(), "audio" | "camera" | "light" | "nullobj") {
-            continue;
-        }
-        draw_layer(canvas, layer, options);
-    }
+    render_layers(canvas, &layers, time_ms, options, 0);
     canvas.restore();
 
     let image = surface.image_snapshot();
@@ -113,11 +111,277 @@ pub fn render_scene_skia_with_options(
     })
 }
 
-fn draw_layer(canvas: &skia_safe::Canvas, layer: &Layer, options: &SkiaRenderOptions) {
+fn render_layers(
+    canvas: &skia_safe::Canvas,
+    layers: &[Layer],
+    time_ms: i32,
+    options: &SkiaRenderOptions,
+    depth: usize,
+) {
+    let mut index = 0;
+    while index < layers.len() {
+        let mut end = index + 1;
+        while end < layers.len() && layers[end].is_clipping_mask() {
+            end += 1;
+        }
+        if end > index + 1 && !layers[index].is_clipping_mask() {
+            draw_clipped_stack(canvas, layers, index, end, time_ms, options, depth);
+        } else {
+            draw_layer_index(
+                canvas,
+                layers,
+                index,
+                time_ms,
+                options,
+                depth,
+                DrawStyle::default(),
+            );
+        }
+        index = end;
+    }
+}
+
+fn find_layer_index(layers: &[Layer], id: i64) -> Option<usize> {
+    layers.iter().position(|layer| layer.id() == id)
+}
+
+fn ancestor_indices(layers: &[Layer], index: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut current = index;
+    for _ in 0..16 {
+        let Some(parent) = layers[current].parent_id() else {
+            break;
+        };
+        let Some(parent_index) = find_layer_index(layers, parent) else {
+            break;
+        };
+        if parent_index == current || chain.contains(&parent_index) {
+            break;
+        }
+        chain.push(parent_index);
+        current = parent_index;
+    }
+    chain.reverse();
+    chain
+}
+
+fn effective_opacity(layers: &[Layer], index: usize) -> f32 {
+    let mut opacity = layers[index].opacity().clamp(0.0, 1.0);
+    for ancestor in ancestor_indices(layers, index) {
+        opacity *= layers[ancestor].opacity().clamp(0.0, 1.0);
+    }
+    opacity.clamp(0.0, 1.0)
+}
+
+fn draw_layer_index(
+    canvas: &skia_safe::Canvas,
+    layers: &[Layer],
+    index: usize,
+    time_ms: i32,
+    options: &SkiaRenderOptions,
+    depth: usize,
+    style: DrawStyle,
+) {
+    let layer = &layers[index];
+    if layer.hidden() || !layer.active_at(time_ms) {
+        return;
+    }
+    if matches!(layer.kind(), "audio" | "camera" | "light" | "nullobj") {
+        return;
+    }
+    let ancestors = ancestor_indices(layers, index);
+    for &ancestor in &ancestors {
+        if layers[ancestor].hidden() || !layers[ancestor].active_at(time_ms) {
+            return;
+        }
+    }
+    canvas.save();
+    for &ancestor in &ancestors {
+        apply_layer_transform(canvas, &layers[ancestor]);
+    }
+    apply_layer_transform(canvas, layer);
+    let opacity = style
+        .opacity
+        .unwrap_or_else(|| effective_opacity(layers, index));
+    draw_layer_content(canvas, layer, options, time_ms, opacity, style.blend, depth);
+    canvas.restore();
+}
+
+fn draw_clipped_stack(
+    canvas: &skia_safe::Canvas,
+    layers: &[Layer],
+    start: usize,
+    end: usize,
+    time_ms: i32,
+    options: &SkiaRenderOptions,
+    depth: usize,
+) {
+    let base = &layers[start];
+    if base.hidden() || !base.active_at(time_ms) {
+        return;
+    }
+    let opacity = effective_opacity(layers, start);
+    if opacity <= 0.0 {
+        return;
+    }
+    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u32;
+    canvas.save_layer_alpha(None::<Rect>, alpha);
+    draw_layer_index(
+        canvas,
+        layers,
+        start,
+        time_ms,
+        options,
+        depth,
+        DrawStyle {
+            opacity: Some(1.0),
+            blend: None,
+        },
+    );
+    for mask_index in start + 1..end {
+        draw_layer_index(
+            canvas,
+            layers,
+            mask_index,
+            time_ms,
+            options,
+            depth,
+            DrawStyle {
+                opacity: None,
+                blend: Some(BlendMode::SrcATop),
+            },
+        );
+    }
+    canvas.restore();
+}
+
+fn apply_layer_transform(canvas: &skia_safe::Canvas, layer: &Layer) {
+    let loc = layer.location();
+    canvas.translate((loc[0], loc[1]));
+    let rotation = layer.rotation();
+    if rotation != 0.0 {
+        canvas.rotate(rotation, None);
+    }
+    let skew = layer.skew();
+    if skew[0] != 0.0 || skew[1] != 0.0 {
+        canvas.skew((skew[0].to_radians(), skew[1].to_radians()));
+    }
+    let scale = layer.scale();
+    canvas.scale((scale[0], scale[1]));
+    let pivot = layer.pivot();
+    if pivot[0] != 0.0 || pivot[1] != 0.0 {
+        canvas.translate((-pivot[0], -pivot[1]));
+    }
+}
+
+fn nested_time(layer: &Layer, inner: &Scene, time_ms: i32) -> Option<i32> {
+    let local = time_ms - layer.start_time();
+    if local < 0 {
+        return None;
+    }
+    let total = inner.total_time() as i64;
+    let local64 = local as i64;
+    let retime = inner.node.get("retime").unwrap_or("off");
+    let value = match retime {
+        "loop" | "loop-stretch" => {
+            let start = inner
+                .node
+                .get("retimeIn")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0)
+                .clamp(0, total);
+            let end = inner
+                .node
+                .get("retimeOut")
+                .and_then(|v| v.parse::<i64>().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(total)
+                .clamp(start, total);
+            let span = (end - start).max(1);
+            if local64 < start {
+                local
+            } else {
+                (start + (local64 - start) % span) as i32
+            }
+        }
+        "blank" => {
+            if local64 < total {
+                local
+            } else {
+                return None;
+            }
+        }
+        "stretch" | "freeze" => local.min(total as i32),
+        _ => local,
+    };
+    Some(value.max(0))
+}
+
+fn draw_group(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    options: &SkiaRenderOptions,
+    time_ms: i32,
+    opacity: f32,
+    depth: usize,
+) {
+    if depth >= 12 {
+        return;
+    }
+    let Some(inner) = layer.nested_scene() else {
+        return;
+    };
+    let Some(inner_time) = nested_time(layer, &inner, time_ms) else {
+        return;
+    };
+    let inner_w = inner.width().max(1) as f32;
+    let inner_h = inner.height().max(1) as f32;
+    let saved_layer = opacity < 0.999;
+    if saved_layer {
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        canvas.save_layer_alpha(None::<Rect>, alpha);
+    }
+    canvas.save();
+    canvas.translate((-inner_w * 0.5, -inner_h * 0.5));
+    let bg = inner.bg_color();
+    let (a, r, g, b) = am_core::color::argb_channels(bg);
+    if a > 0 {
+        let mut paint = Paint::default();
+        paint.set_color(Color::from_argb(a, r, g, b));
+        canvas.draw_rect(Rect::from_xywh(0.0, 0.0, inner_w, inner_h), &paint);
+    }
+    let inner_layers = inner.layers_at(inner_time);
+    render_layers(canvas, &inner_layers, inner_time, options, depth + 1);
+    canvas.restore();
+    if saved_layer {
+        canvas.restore();
+    }
+}
+
+fn draw_layer_content(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    options: &SkiaRenderOptions,
+    time_ms: i32,
+    opacity: f32,
+    blend: Option<BlendMode>,
+    depth: usize,
+) {
+    if layer.kind() == "text" && options.draw_text {
+        draw_text_layer(canvas, layer, opacity, blend);
+        return;
+    }
+    if layer.kind() == "embedScene" {
+        draw_group(canvas, layer, options, time_ms, opacity, depth);
+        return;
+    }
+
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     paint.set_style(PaintStyle::Fill);
-    let opacity = layer.opacity();
+    if let Some(blend) = blend {
+        paint.set_blend_mode(blend);
+    }
     let sigma = layer.effect_blur_sigma();
     if sigma > 0.0 {
         if let Some(filter) =
@@ -126,30 +390,10 @@ fn draw_layer(canvas: &skia_safe::Canvas, layer: &Layer, options: &SkiaRenderOpt
             paint.set_mask_filter(filter);
         }
     }
-    if layer.kind() == "text" && options.draw_text {
-        draw_text_layer(canvas, layer, opacity);
-        return;
-    }
     let [w, h] = layer.size();
     if w <= 0.0 || h <= 0.0 {
         return;
     }
-    let loc = layer.location();
-    let pivot = layer.pivot();
-    let scale = layer.scale();
-    let rotation = layer.rotation();
-    let skew = layer.skew();
-    canvas.save();
-    canvas.translate((loc[0], loc[1]));
-    if rotation != 0.0 {
-        canvas.rotate(rotation, None);
-    }
-    if skew[0] != 0.0 || skew[1] != 0.0 {
-        canvas.skew((skew[0].to_radians(), skew[1].to_radians()));
-    }
-    canvas.scale((scale[0], scale[1]));
-    canvas.translate((-pivot[0], -pivot[1]));
-
     let rect = Rect::from_xywh(-w * 0.5, -h * 0.5, w, h);
     let shape = layer.shape();
     if layer.fill_type() == "media" {
@@ -178,7 +422,6 @@ fn draw_layer(canvas: &skia_safe::Canvas, layer: &Layer, options: &SkiaRenderOpt
                     sampling,
                     &paint,
                 );
-                canvas.restore();
                 canvas.restore();
                 return;
             }
@@ -215,7 +458,6 @@ fn draw_layer(canvas: &skia_safe::Canvas, layer: &Layer, options: &SkiaRenderOpt
             canvas.draw_rect(rect, &paint);
         }
     }
-    canvas.restore();
 }
 
 fn clip_shape(canvas: &skia_safe::Canvas, shape: &str, rect: Rect) {
@@ -271,7 +513,12 @@ fn load_image(rel: &str, base_dir: Option<&Path>) -> Option<Image> {
     Image::from_encoded(Data::new_copy(&bytes))
 }
 
-fn draw_text_layer(canvas: &skia_safe::Canvas, layer: &Layer, opacity: f32) {
+fn draw_text_layer(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    opacity: f32,
+    blend: Option<BlendMode>,
+) {
     let text = layer.prop_text("text").unwrap_or_else(|| layer.label());
     if text.is_empty() {
         return;
@@ -289,16 +536,13 @@ fn draw_text_layer(canvas: &skia_safe::Canvas, layer: &Layer, opacity: f32) {
     let font = skia_safe::Font::from_typeface(typeface, size);
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
+    if let Some(blend) = blend {
+        paint.set_blend_mode(blend);
+    }
     let (a, r, g, b) = am_core::color::argb_channels(layer.fill_color());
     let alpha = ((opacity * (a as f32 / 255.0)) * 255.0)
         .round()
         .clamp(0.0, 255.0) as u8;
     paint.set_color(Color::from_argb(alpha, r, g, b));
-    let loc = layer.location();
-    canvas.save();
-    canvas.translate((loc[0], loc[1]));
-    canvas.rotate(layer.rotation(), None);
-    canvas.scale((layer.scale()[0], layer.scale()[1]));
     canvas.draw_str(&text, (-size * 0.5, size * 0.3), &font, &paint);
-    canvas.restore();
 }
