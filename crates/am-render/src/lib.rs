@@ -5,7 +5,7 @@ pub mod skia_renderer;
 pub mod wgpu_renderer;
 
 pub use skia_renderer::{render_scene_skia, render_scene_skia_with_base, SkiaRenderOptions};
-pub use wgpu_renderer::{ShaderParams, WgpuCanvas};
+pub use wgpu_renderer::{effect_passes_from_scene, EffectPass, ShaderParams, WgpuCanvas};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameBuffer {
@@ -105,7 +105,9 @@ impl HybridRenderer {
         base_dir: Option<&Path>,
     ) -> Result<FrameBuffer, String> {
         let frame = render_scene_skia_with_base(scene, time_ms, width, height, base_dir)?;
+        let passes = effect_passes_from_scene(scene, time_ms);
         match &self.canvas {
+            Some(canvas) if !passes.is_empty() => canvas.apply_effect_chain(&frame, &passes),
             Some(canvas) => canvas.apply(&frame, &self.params),
             None => Ok(frame),
         }
