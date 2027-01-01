@@ -227,7 +227,10 @@ impl Default for ExportQueue {
 }
 
 fn run_worker(jobs: Arc<Mutex<Vec<ExportJob>>>, rx: Receiver<u64>) {
-    let renderer = HybridRenderer::new(true);
+    // Lazily created per backend preference so an idle queue never pays
+    // wgpu adapter/device init (which is slow on CI / software Vulkan).
+    let mut gpu_renderer: Option<HybridRenderer> = None;
+    let mut cpu_renderer: Option<HybridRenderer> = None;
 
     loop {
         let id = match rx.recv() {
@@ -252,7 +255,12 @@ fn run_worker(jobs: Arc<Mutex<Vec<ExportJob>>>, rx: Receiver<u64>) {
 
         let Some(config) = config else { continue };
 
-        let result = run_export(&renderer, &config, &jobs, id);
+        let renderer = if config.use_gpu {
+            gpu_renderer.get_or_insert_with(|| HybridRenderer::new(true))
+        } else {
+            cpu_renderer.get_or_insert_with(|| HybridRenderer::new(false))
+        };
+        let result = run_export(renderer, &config, &jobs, id);
 
         {
             let mut jobs_guard = jobs.lock().unwrap();
@@ -567,7 +575,8 @@ mod tests {
         let id = queue.add(config).unwrap();
         assert_eq!(id, 1);
 
-        for _ in 0..100 {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
             if let Some(job) = queue.job(id) {
                 if job.status == ExportJobStatus::Completed {
                     assert!(out.is_file());
