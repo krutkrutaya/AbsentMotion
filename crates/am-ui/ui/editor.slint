@@ -1,5 +1,6 @@
 import { Button, ScrollView, Slider } from "std-widgets.slint";
 import { AmTheme } from "theme.slint";
+import { MoveTransformPanel, ColorFillPanel, BlendingPanel } from "panels.slint";
 
 export struct LayerItem {
     id: string,
@@ -178,11 +179,20 @@ export component PropertiesPanel inherits Rectangle {
     in property <string> selected-effect;
     in property <string> selected-layer-label;
     in property <string> transform-summary;
+    in property <float> selected-layer-opacity: 1.0;
+    in property <string> selected-layer-blend: "normal";
+    in property <string> inspector-tab: "transform";
 
+    callback inspector-tab-selected(string);
     callback effect-picked(string);
     callback nudge-layer(float, float);
+    callback scale-layer(float);
+    callback rotate-layer(float);
+    callback opacity-changed(float);
+    callback color-selected(string);
+    callback blend-selected(string);
 
-    width: 260px;
+    width: 280px;
     background: AmTheme.panel;
     border-width: 1px;
     border-color: AmTheme.line;
@@ -194,38 +204,37 @@ export component PropertiesPanel inherits Rectangle {
 
         Text { text: "Inspector"; color: AmTheme.on-dark; font-weight: 700; font-size: 13px; }
 
-        Rectangle {
-            background: AmTheme.well;
-            border-radius: 4px;
-            height: 92px;
-            VerticalLayout {
-                padding: 6px;
-                spacing: 4px;
-                Text {
-                    text: root.selected-layer-label == "" ? "No layer selected" : root.selected-layer-label;
-                    color: AmTheme.accent;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.transform-summary;
-                    color: AmTheme.caption;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    Button { text: "←"; clicked => { root.nudge-layer(-10, 0); } }
-                    Button { text: "→"; clicked => { root.nudge-layer(10, 0); } }
-                    Button { text: "↑"; clicked => { root.nudge-layer(0, -10); } }
-                    Button { text: "↓"; clicked => { root.nudge-layer(0, 10); } }
-                }
-            }
+        HorizontalLayout {
+            spacing: 4px;
+            Button { text: "Xform"; enabled: root.inspector-tab != "transform"; clicked => { root.inspector-tab-selected("transform"); } }
+            Button { text: "Color"; enabled: root.inspector-tab != "color"; clicked => { root.inspector-tab-selected("color"); } }
+            Button { text: "Blend"; enabled: root.inspector-tab != "blend"; clicked => { root.inspector-tab-selected("blend"); } }
+            Button { text: "FX"; enabled: root.inspector-tab != "effects"; clicked => { root.inspector-tab-selected("effects"); } }
         }
 
-        Text { text: "Effects"; color: AmTheme.on-dark; font-weight: 700; font-size: 13px; }
+        if root.inspector-tab == "transform" : MoveTransformPanel {
+            vertical-stretch: 1;
+            selected-layer-label: root.selected-layer-label;
+            transform-summary: root.transform-summary;
+            layer-opacity: root.selected-layer-opacity;
+            nudge-layer(dx, dy) => { root.nudge-layer(dx, dy); }
+            scale-layer(ds) => { root.scale-layer(ds); }
+            rotate-layer(dr) => { root.rotate-layer(dr); }
+            opacity-changed(o) => { root.opacity-changed(o); }
+        }
 
-        ScrollView {
+        if root.inspector-tab == "color" : ColorFillPanel {
+            vertical-stretch: 1;
+            color-selected(hex) => { root.color-selected(hex); }
+        }
+
+        if root.inspector-tab == "blend" : BlendingPanel {
+            vertical-stretch: 1;
+            active-blend: root.selected-layer-blend;
+            blend-selected(mode) => { root.blend-selected(mode); }
+        }
+
+        if root.inspector-tab == "effects" : ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
                 spacing: 4px;

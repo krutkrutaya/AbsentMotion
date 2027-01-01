@@ -25,6 +25,10 @@ export component AppWindow inherits Window {
     in property <string> selected-effect;
     in property <string> selected-layer-label;
     in property <string> transform-summary: "Select a layer to inspect";
+    in property <float> selected-layer-opacity: 1.0;
+    in property <string> selected-layer-blend: "normal";
+    in property <string> inspector-tab: "transform";
+    in property <string> home-tab: "projects";
     in property <string> active-screen: "editor";
     in property <bool> can-undo: false;
     in property <bool> can-redo: false;
@@ -52,6 +56,13 @@ export component AppWindow inherits Window {
     callback move-layer-up();
     callback move-layer-down();
     callback nudge-layer(float, float);
+    callback scale-layer(float);
+    callback rotate-layer(float);
+    callback opacity-changed(float);
+    callback color-selected(string);
+    callback blend-selected(string);
+    callback inspector-tab-selected(string);
+    callback home-tab-selected(string);
     callback undo();
     callback redo();
     callback screen-selected(string);
@@ -83,6 +94,8 @@ export component AppWindow inherits Window {
             vertical-stretch: 1;
             projects: root.project-cards;
             status-text: root.status-text;
+            active-tab: root.home-tab;
+            tab-selected(t) => { root.home-tab-selected(t); }
             new-project => { root.new-project(); }
             open-project => { root.open-project(); }
             open-editor => { root.screen-selected("editor"); }
@@ -142,8 +155,17 @@ export component AppWindow inherits Window {
                     selected-effect: root.selected-effect;
                     selected-layer-label: root.selected-layer-label;
                     transform-summary: root.transform-summary;
+                    selected-layer-opacity: root.selected-layer-opacity;
+                    selected-layer-blend: root.selected-layer-blend;
+                    inspector-tab: root.inspector-tab;
+                    inspector-tab-selected(t) => { root.inspector-tab-selected(t); }
                     effect-picked(e) => { root.effect-picked(e); }
                     nudge-layer(dx, dy) => { root.nudge-layer(dx, dy); }
+                    scale-layer(ds) => { root.scale-layer(ds); }
+                    rotate-layer(dr) => { root.rotate-layer(dr); }
+                    opacity-changed(o) => { root.opacity-changed(o); }
+                    color-selected(c) => { root.color-selected(c); }
+                    blend-selected(b) => { root.blend-selected(b); }
                 }
             }
 

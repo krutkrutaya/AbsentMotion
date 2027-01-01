@@ -9,8 +9,8 @@ use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
 };
 use am_ui::{
-    AppWindow, ComponentHandle, Image, LayerItem, ModelRc, ProjectCard, Rgba8Pixel, ScreenTab,
-    SharedPixelBuffer, TimelineViewState, UndoStack, VecModel,
+    AppWindow, BlendMode, ComponentHandle, HomeTab, Image, LayerItem, ModelRc, ProjectCard,
+    Rgba8Pixel, ScreenTab, SharedPixelBuffer, TimelineViewState, UndoStack, VecModel,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,8 @@ struct AppState {
     scene: Scene,
     undo_stack: UndoStack<Scene>,
     active_screen: ScreenTab,
+    home_tab: HomeTab,
+    inspector_tab: String,
     timeline_view: TimelineViewState,
     time_ms: i32,
     playing: bool,
@@ -120,6 +122,8 @@ impl AppState {
             scene,
             undo_stack: UndoStack::new(50),
             active_screen: ScreenTab::Editor,
+            home_tab: HomeTab::Projects,
+            inspector_tab: "transform".to_string(),
             timeline_view: TimelineViewState::default(),
             time_ms: 0,
             playing: false,
@@ -198,6 +202,96 @@ impl AppState {
                 loc[0] + dx,
                 loc[1] + dy
             );
+        }
+    }
+
+    fn scale_selected_layer(&mut self, delta: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let Some(scale) = self
+            .scene
+            .layers_at(self.time_ms)
+            .iter()
+            .find(|l| l.id() == layer_id)
+            .map(|l| l.scale())
+        else {
+            return;
+        };
+        self.push_undo();
+        let nx = (scale[0] + delta).clamp(0.1, 10.0);
+        let ny = (scale[1] + delta).clamp(0.1, 10.0);
+        let val = format!("{nx:.3},{ny:.3}");
+        if self.scene.set_layer_transform(layer_id, "scale", &val) {
+            self.status = format!("scaled layer {layer_id} to {nx:.2}x");
+        }
+    }
+
+    fn rotate_selected_layer(&mut self, delta_deg: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let Some(rot) = self
+            .scene
+            .layers_at(self.time_ms)
+            .iter()
+            .find(|l| l.id() == layer_id)
+            .map(|l| l.rotation())
+        else {
+            return;
+        };
+        self.push_undo();
+        let next = (rot + delta_deg).rem_euclid(360.0);
+        let val = format!("{next:.2}");
+        if self.scene.set_layer_transform(layer_id, "rotation", &val) {
+            self.status = format!("rotated layer {layer_id} to {next:.1}°");
+        }
+    }
+
+    fn set_selected_layer_opacity(&mut self, opacity: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            return;
+        };
+        let clamped = opacity.clamp(0.0, 1.0);
+        let val = format!("{clamped:.3}");
+        if self.scene.set_layer_transform(layer_id, "opacity", &val) {
+            self.status = format!("opacity {:.0}%", clamped * 100.0);
+        }
+    }
+
+    fn set_selected_layer_fill(&mut self, hex: &str) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        self.push_undo();
+        if self
+            .scene
+            .set_layer_attr(layer_id, "fillType", Some("color"))
+            && self
+                .scene
+                .set_layer_property(layer_id, "fillColor", "color", hex)
+        {
+            self.status = format!("fill color {hex} on layer {layer_id}");
+        }
+    }
+
+    fn set_selected_layer_blend(&mut self, mode: &str) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let parsed = BlendMode::parse(mode);
+        self.push_undo();
+        let val = if parsed == BlendMode::Normal {
+            None
+        } else {
+            Some(parsed.as_str())
+        };
+        if self.scene.set_layer_attr(layer_id, "blending", val) {
+            self.status = format!("blend {} on layer {layer_id}", parsed.as_str());
         }
     }
 
@@ -546,6 +640,8 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
     let active_layers = state.scene.layers_at(state.time_ms);
     let mut selected_label = String::new();
     let mut transform_summary = "Select a layer to inspect".to_string();
+    let mut selected_opacity = 1.0f32;
+    let mut selected_blend = "normal".to_string();
     let layers: Vec<LayerItem> = active_layers
         .iter()
         .map(|layer| {
@@ -558,11 +654,21 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
             if is_sel {
                 selected_label = layer.label().to_string();
                 let loc = layer.location();
+                let sc = layer.scale();
+                let rot = layer.rotation();
+                selected_opacity = layer.opacity().clamp(0.0, 1.0);
+                selected_blend = state
+                    .scene
+                    .layer_node(layer.id())
+                    .and_then(|n| n.get("blending"))
+                    .unwrap_or("normal")
+                    .to_string();
                 transform_summary = format!(
-                    "Pos: ({:.1}, {:.1}, {:.1})\nTime: {}–{} ms",
+                    "Pos ({:.0}, {:.0})  Scale {:.2}x  Rot {:.0}°\nTime {}–{} ms",
                     loc[0],
                     loc[1],
-                    loc[2],
+                    sc[0],
+                    rot,
                     layer.start_time(),
                     layer.end_time()
                 );
@@ -602,6 +708,10 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
     window.set_selected_effect(state.selected_effect.clone().unwrap_or_default().into());
     window.set_selected_layer_label(selected_label.into());
     window.set_transform_summary(transform_summary.into());
+    window.set_selected_layer_opacity(selected_opacity);
+    window.set_selected_layer_blend(selected_blend.into());
+    window.set_inspector_tab(state.inspector_tab.clone().into());
+    window.set_home_tab(state.home_tab.as_str().into());
 }
 
 fn update_preview(window: &AppWindow, state: &mut AppState) {
@@ -867,6 +977,62 @@ fn run_gui() -> Result<(), String> {
         let weak = weak.clone();
         window.on_reset_playhead(move || {
             state.borrow_mut().reset_playhead();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_scale_layer(move |ds| {
+            state.borrow_mut().scale_selected_layer(ds);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_rotate_layer(move |dr| {
+            state.borrow_mut().rotate_selected_layer(dr);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_opacity_changed(move |o| {
+            state.borrow_mut().set_selected_layer_opacity(o);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_color_selected(move |hex| {
+            state.borrow_mut().set_selected_layer_fill(&hex);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_blend_selected(move |mode| {
+            state.borrow_mut().set_selected_layer_blend(&mode);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_inspector_tab_selected(move |tab| {
+            state.borrow_mut().inspector_tab = tab.to_string();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_home_tab_selected(move |tab| {
+            state.borrow_mut().home_tab = HomeTab::parse(&tab);
             refresh(&weak, &state);
         });
     }

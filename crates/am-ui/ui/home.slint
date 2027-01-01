@@ -5,7 +5,9 @@ import { ProjectCard } from "editor.slint";
 export component HomeScreen inherits Rectangle {
     in property <[ProjectCard]> projects;
     in property <string> status-text;
+    in property <string> active-tab: "projects";
 
+    callback tab-selected(string);
     callback new-project();
     callback open-project();
     callback open-editor();
@@ -14,10 +16,10 @@ export component HomeScreen inherits Rectangle {
 
     VerticalLayout {
         padding: 24px;
-        spacing: 16px;
+        spacing: 14px;
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: 10px;
             Text {
                 text: "AbsentMotion";
                 color: AmTheme.home-ink;
@@ -28,16 +30,18 @@ export component HomeScreen inherits Rectangle {
             }
             Button { text: "+ New Project"; clicked => { root.new-project(); } }
             Button { text: "Open Next"; clicked => { root.open-project(); } }
-            Button { text: "Back to Editor"; clicked => { root.open-editor(); } }
+            Button { text: "Editor"; clicked => { root.open-editor(); } }
         }
 
-        Text {
-            text: "Projects";
-            color: AmTheme.home-dim;
-            font-weight: 600;
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Projects"; enabled: root.active-tab != "projects"; clicked => { root.tab-selected("projects"); } }
+            Button { text: "Tools"; enabled: root.active-tab != "tools"; clicked => { root.tab-selected("tools"); } }
+            Button { text: "Community"; enabled: root.active-tab != "community"; clicked => { root.tab-selected("community"); } }
+            Button { text: "Settings"; enabled: root.active-tab != "settings"; clicked => { root.tab-selected("settings"); } }
         }
 
-        ScrollView {
+        if root.active-tab == "projects" : ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
                 spacing: 8px;
@@ -59,6 +63,48 @@ export component HomeScreen inherits Rectangle {
                         Button { text: "Open"; clicked => { root.open-editor(); } }
                     }
                 }
+            }
+        }
+
+        if root.active-tab == "tools" : Rectangle {
+            vertical-stretch: 1;
+            background: AmTheme.home-card;
+            border-width: 1px;
+            border-color: AmTheme.home-line;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Tools & Importers"; color: AmTheme.home-ink; font-size: 16px; font-weight: 700; }
+                Text { text: "WASM plugin sandbox (am-tools), video downloader (yt-dlp argv builder), Alight Motion XML/archive importer, FLA & After Effects JSON importer (am-fla)."; color: AmTheme.home-dim; wrap: word-wrap; }
+            }
+        }
+
+        if root.active-tab == "community" : Rectangle {
+            vertical-stretch: 1;
+            background: AmTheme.home-card;
+            border-width: 1px;
+            border-color: AmTheme.home-line;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Community Presets"; color: AmTheme.home-ink; font-size: 16px; font-weight: 700; }
+                Text { text: "Browse and sync shareable presets via am-tools::community::PresetIndex."; color: AmTheme.home-dim; wrap: word-wrap; }
+            }
+        }
+
+        if root.active-tab == "settings" : Rectangle {
+            vertical-stretch: 1;
+            background: AmTheme.home-card;
+            border-width: 1px;
+            border-color: AmTheme.home-line;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Settings"; color: AmTheme.home-ink; font-size: 16px; font-weight: 700; }
+                Text { text: "Theme: AbsentMotion Dark  |  Renderer: Skia + wgpu  |  Version: 6.1.1-rust"; color: AmTheme.home-dim; wrap: word-wrap; }
             }
         }
 

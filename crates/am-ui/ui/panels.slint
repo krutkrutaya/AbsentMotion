@@ -1,0 +1,146 @@
+import { Button, Slider } from "std-widgets.slint";
+import { AmTheme } from "theme.slint";
+
+export component MoveTransformPanel inherits VerticalLayout {
+    in property <string> selected-layer-label;
+    in property <string> transform-summary;
+    in property <float> layer-opacity: 1.0;
+
+    callback nudge-layer(float, float);
+    callback scale-layer(float);
+    callback rotate-layer(float);
+    callback opacity-changed(float);
+
+    spacing: 6px;
+
+    Rectangle {
+        background: AmTheme.well;
+        border-radius: 4px;
+        height: 62px;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            Text {
+                text: root.selected-layer-label == "" ? "No layer selected" : root.selected-layer-label;
+                color: AmTheme.accent;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.transform-summary;
+                color: AmTheme.caption;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Text { text: "Position"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { text: "←"; clicked => { root.nudge-layer(-10, 0); } }
+        Button { text: "→"; clicked => { root.nudge-layer(10, 0); } }
+        Button { text: "↑"; clicked => { root.nudge-layer(0, -10); } }
+        Button { text: "↓"; clicked => { root.nudge-layer(0, 10); } }
+    }
+
+    Text { text: "Scale"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { text: "-10%"; clicked => { root.scale-layer(-0.1); } }
+        Button { text: "+10%"; clicked => { root.scale-layer(0.1); } }
+        Button { text: "-25%"; clicked => { root.scale-layer(-0.25); } }
+        Button { text: "+25%"; clicked => { root.scale-layer(0.25); } }
+    }
+
+    Text { text: "Rotation"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { text: "-15°"; clicked => { root.rotate-layer(-15.0); } }
+        Button { text: "-5°"; clicked => { root.rotate-layer(-5.0); } }
+        Button { text: "+5°"; clicked => { root.rotate-layer(5.0); } }
+        Button { text: "+15°"; clicked => { root.rotate-layer(15.0); } }
+    }
+
+    Text { text: "Opacity"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    Slider {
+        minimum: 0.0;
+        maximum: 1.0;
+        value: root.layer-opacity;
+        changed => { root.opacity-changed(self.value); }
+    }
+}
+
+export component ColorFillPanel inherits VerticalLayout {
+    callback color-selected(string);
+
+    spacing: 8px;
+
+    Text { text: "Fill Color Presets"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #ee4767;
+            TouchArea { clicked => { root.color-selected("#ffee4767"); } }
+        }
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #ff8f66;
+            TouchArea { clicked => { root.color-selected("#ffff8f66"); } }
+        }
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #ffd65c;
+            TouchArea { clicked => { root.color-selected("#ffffd65c"); } }
+        }
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #3ddc97;
+            TouchArea { clicked => { root.color-selected("#ff3ddc97"); } }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #5bb4a0;
+            TouchArea { clicked => { root.color-selected("#ff5bb4a0"); } }
+        }
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #6db8ff;
+            TouchArea { clicked => { root.color-selected("#ff6db8ff"); } }
+        }
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #6a58c8;
+            TouchArea { clicked => { root.color-selected("#ff6a58c8"); } }
+        }
+        Rectangle {
+            height: 28px; horizontal-stretch: 1; border-radius: 4px; background: #f2f3f5;
+            TouchArea { clicked => { root.color-selected("#fff2f3f5"); } }
+        }
+    }
+}
+
+export component BlendingPanel inherits VerticalLayout {
+    in property <string> active-blend: "normal";
+
+    callback blend-selected(string);
+
+    spacing: 6px;
+
+    Text { text: "Blend Mode"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+
+    for mode in ["normal", "multiply", "screen", "overlay", "add", "darken", "lighten"] : Rectangle {
+        height: 28px;
+        border-radius: 4px;
+        background: root.active-blend == mode ? AmTheme.accent-deep : AmTheme.panel-inset;
+        border-width: root.active-blend == mode ? 1px : 0px;
+        border-color: AmTheme.accent;
+
+        Text {
+            text: mode;
+            color: AmTheme.on-dark;
+            x: 10px;
+            vertical-alignment: center;
+        }
+        TouchArea { clicked => { root.blend-selected(mode); } }
+    }
+}

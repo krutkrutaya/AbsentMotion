@@ -3,7 +3,7 @@
 pub mod editor_state;
 pub mod theme;
 
-pub use editor_state::{EditorPanel, ScreenTab, TimelineViewState, UndoStack};
+pub use editor_state::{BlendMode, EditorPanel, HomeTab, ScreenTab, TimelineViewState, UndoStack};
 pub use theme::{Argb, ThemePalette, ACCENT_PRESETS};
 
 slint::include_modules!();

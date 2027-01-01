@@ -31,6 +31,79 @@ impl ScreenTab {
     }
 }
 
+/// Active tab inside the Home screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HomeTab {
+    #[default]
+    Projects,
+    Tools,
+    Community,
+    Settings,
+}
+
+impl HomeTab {
+    /// Parse a Slint home tab string.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "tools" => Self::Tools,
+            "community" => Self::Community,
+            "settings" => Self::Settings,
+            _ => Self::Projects,
+        }
+    }
+
+    /// Lowercase string identifier bound to Slint `home-tab`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Projects => "projects",
+            Self::Tools => "tools",
+            Self::Community => "community",
+            Self::Settings => "settings",
+        }
+    }
+}
+
+/// Layer blending modes exposed by `BlendingPanel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+    Darken,
+    Lighten,
+}
+
+impl BlendMode {
+    /// Parse a blend mode name.
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "multiply" => Self::Multiply,
+            "screen" => Self::Screen,
+            "overlay" => Self::Overlay,
+            "add" => Self::Add,
+            "darken" => Self::Darken,
+            "lighten" => Self::Lighten,
+            _ => Self::Normal,
+        }
+    }
+
+    /// Lowercase XML/Slint identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Add => "add",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+        }
+    }
+}
+
 /// All 17 inspector panels matching `EditorPanel` in `EditorState.kt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EditorPanel {
@@ -152,6 +225,18 @@ mod tests {
         assert_eq!(ScreenTab::parse("export"), ScreenTab::Export);
         assert_eq!(ScreenTab::parse("other"), ScreenTab::Editor);
         assert_eq!(ScreenTab::Editor.as_str(), "editor");
+    }
+
+    #[test]
+    fn home_tab_and_blend_mode_roundtrip() {
+        assert_eq!(HomeTab::parse("tools"), HomeTab::Tools);
+        assert_eq!(HomeTab::parse("community"), HomeTab::Community);
+        assert_eq!(HomeTab::parse("settings"), HomeTab::Settings);
+        assert_eq!(HomeTab::Projects.as_str(), "projects");
+
+        assert_eq!(BlendMode::parse("MULTIPLY"), BlendMode::Multiply);
+        assert_eq!(BlendMode::parse("unknown"), BlendMode::Normal);
+        assert_eq!(BlendMode::Overlay.as_str(), "overlay");
     }
 
     #[test]
