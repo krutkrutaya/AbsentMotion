@@ -8,6 +8,17 @@ struct Uniforms {
     data: [[f32; 4]; 4],
 }
 
+fn parse_hex_color(s: &str) -> Option<u32> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() == 8 {
+        u32::from_str_radix(s, 16).ok()
+    } else if s.len() == 6 {
+        u32::from_str_radix(s, 16).ok().map(|v| (v << 8) | 0xFF)
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderParams {
     pub brightness: f32,
@@ -83,6 +94,46 @@ pub enum EffectPass {
     },
     Temperature {
         tint: f32,
+    },
+    DirectionalBlur {
+        length: f32,
+        angle: f32,
+        spread: f32,
+    },
+    RadialBlur {
+        zoom: f32,
+        center_x: f32,
+        center_y: f32,
+    },
+    Twirl {
+        strength: f32,
+        radius: f32,
+    },
+    WaveWarp {
+        amplitude: f32,
+        wavelength: f32,
+        angle: f32,
+    },
+    Glitch {
+        intensity: f32,
+        block_height: f32,
+    },
+    ChromaKey {
+        key: [f32; 3],
+        tolerance: f32,
+        softness: f32,
+    },
+    Levels {
+        in_black: f32,
+        in_white: f32,
+        gamma: f32,
+        out_black: f32,
+        out_white: f32,
+    },
+    Duotone {
+        color1: [f32; 3],
+        color2: [f32; 3],
+        amount: f32,
     },
 }
 
@@ -299,6 +350,165 @@ pub fn effect_passes_for_layer(layer: &am_core::Layer) -> Vec<EffectPass> {
                     contrast: 1.0,
                     saturation: 1.0,
                     vignette: 0.0,
+                });
+            }
+            "directionalblur" | "absent.directionalblur" | "smear" | "absent.smear" => {
+                let length = layer
+                    .effect_prop_text(effect, "length")
+                    .or_else(|| layer.effect_prop_text(effect, "blurLength"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(20.0);
+                let angle = layer
+                    .effect_prop_text(effect, "angle")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0)
+                    .to_radians();
+                let spread = layer
+                    .effect_prop_text(effect, "spread")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                if length > 0.05 {
+                    passes.push(EffectPass::DirectionalBlur {
+                        length,
+                        angle,
+                        spread,
+                    });
+                }
+            }
+            "radialblur" | "absent.radialblur" => {
+                let zoom = layer.effect_prop(effect, "zoom", 0.15).clamp(0.0, 1.0);
+                let center = layer
+                    .effect_prop_text(effect, "center")
+                    .or_else(|| layer.effect_prop_text(effect, "origin"))
+                    .and_then(|v| {
+                        let parts: Vec<f32> =
+                            v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                        if parts.len() >= 2 {
+                            Some((parts[0], parts[1]))
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or((0.5, 0.5));
+                if zoom > 0.001 {
+                    passes.push(EffectPass::RadialBlur {
+                        zoom,
+                        center_x: center.0,
+                        center_y: center.1,
+                    });
+                }
+            }
+            "twirl" | "absent.twirl" => {
+                let strength = layer
+                    .effect_prop_text(effect, "strength")
+                    .or_else(|| layer.effect_prop_text(effect, "amount"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.1);
+                let radius = layer
+                    .effect_prop_text(effect, "radius")
+                    .or_else(|| layer.effect_prop_text(effect, "reach"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.3)
+                    .clamp(0.01, 1.0);
+                if strength.abs() > 0.001 && radius > 0.01 {
+                    passes.push(EffectPass::Twirl { strength, radius });
+                }
+            }
+            "wavewarp" | "absent.wavewarp" => {
+                let amplitude = layer
+                    .effect_prop_text(effect, "amplitude")
+                    .or_else(|| layer.effect_prop_text(effect, "magnitude"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(4.0);
+                let wavelength = layer
+                    .effect_prop_text(effect, "wavelength")
+                    .or_else(|| layer.effect_prop_text(effect, "spacing"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(20.0);
+                let angle = layer
+                    .effect_prop_text(effect, "angle")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0)
+                    .to_radians();
+                if amplitude > 0.01 && wavelength > 1.0 {
+                    passes.push(EffectPass::WaveWarp {
+                        amplitude,
+                        wavelength,
+                        angle,
+                    });
+                }
+            }
+            "glitch" | "absent.glitch" => {
+                let intensity = layer.effect_prop(effect, "intensity", 0.5).clamp(0.0, 1.0);
+                let block_height = layer
+                    .effect_prop_text(effect, "blockHeight")
+                    .or_else(|| layer.effect_prop_text(effect, "block_height"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(20.0);
+                if intensity > 0.001 && block_height > 0.5 {
+                    let _seed = layer.effect_prop(effect, "seed", 0.0);
+                    passes.push(EffectPass::Glitch {
+                        intensity,
+                        block_height,
+                    });
+                }
+            }
+            "chromakey" | "absent.chromakey" | "absent.lumakey" => {
+                let key_str = layer
+                    .effect_prop_text(effect, "key")
+                    .unwrap_or_else(|| "#ff00ff00".to_string());
+                let key_rgb = parse_hex_color(&key_str).unwrap_or(0xFF00_FF00);
+                let key = [
+                    ((key_rgb >> 16) & 0xFF) as f32 / 255.0,
+                    ((key_rgb >> 8) & 0xFF) as f32 / 255.0,
+                    (key_rgb & 0xFF) as f32 / 255.0,
+                ];
+                let tolerance = layer.effect_prop(effect, "tolerance", 0.25).clamp(0.0, 1.0);
+                let softness = layer.effect_prop(effect, "softness", 0.1).clamp(0.0, 1.0);
+                passes.push(EffectPass::ChromaKey {
+                    key,
+                    tolerance,
+                    softness,
+                });
+            }
+            "levels" | "absent.levels" => {
+                let in_black = layer.effect_prop(effect, "inBlack", 0.1).clamp(0.0, 0.9);
+                let in_white = layer.effect_prop(effect, "inWhite", 0.85).clamp(0.1, 1.0);
+                let gamma = layer.effect_prop(effect, "gamma", 1.0).clamp(0.1, 10.0);
+                let out_black = layer.effect_prop(effect, "outBlack", 0.0).clamp(0.0, 1.0);
+                let out_white = layer.effect_prop(effect, "outWhite", 1.0).clamp(0.0, 1.0);
+                passes.push(EffectPass::Levels {
+                    in_black,
+                    in_white,
+                    gamma,
+                    out_black,
+                    out_white,
+                });
+            }
+            "duotone" | "absent.duotone" => {
+                let c1_str = layer
+                    .effect_prop_text(effect, "color1")
+                    .unwrap_or_else(|| "#000000".to_string());
+                let c2_str = layer
+                    .effect_prop_text(effect, "color2")
+                    .unwrap_or_else(|| "#ffffff".to_string());
+                let c1 = parse_hex_color(&c1_str).unwrap_or(0xFF00_0000);
+                let c2 = parse_hex_color(&c2_str).unwrap_or(0xFF_FFFFFF);
+                let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
+                let color1 = [
+                    ((c1 >> 16) & 0xFF) as f32 / 255.0,
+                    ((c1 >> 8) & 0xFF) as f32 / 255.0,
+                    (c1 & 0xFF) as f32 / 255.0,
+                ];
+                let color2 = [
+                    ((c2 >> 16) & 0xFF) as f32 / 255.0,
+                    ((c2 >> 8) & 0xFF) as f32 / 255.0,
+                    (c2 & 0xFF) as f32 / 255.0,
+                ];
+                passes.push(EffectPass::Duotone {
+                    color1,
+                    color2,
+                    amount,
                 });
             }
             _ => {}
@@ -575,6 +785,152 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+const DIRECTIONALBLUR_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let length = u.data[1].x;
+    let angle = u.data[1].y;
+    let spread = u.data[1].z;
+    let size = u.data[3].xy;
+    if length <= 0.0 { return sample_at(in.uv); }
+    let dir = vec2<f32>(cos(angle), sin(angle)) / size;
+    let steps = 8u;
+    var acc = vec4<f32>(0.0);
+    for (var i = 0u; i < steps; i++) {
+        let t = (f32(i) + 0.5) / (f32(steps));
+        let offset = dir * length * t;
+        if (spread > 0.0) {
+            let spread_offset = vec2<f32>(spread * (f32(i) - (f32(steps)) * 0.5) / (f32(steps)), 0.0);
+            acc += sample_at(in.uv + dir * length * t + spread_offset);
+        } else {
+            acc += sample_at(in.uv + offset);
+        }
+    }
+    return sample_at(in.uv) + (acc - sample_at(in.uv) * f32(steps)) / f32(steps);
+}
+"#;
+
+const RADIALBLUR_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let zoom = u.data[1].x;
+    let cx = u.data[1].y;
+    let cy = u.data[1].z;
+    let center = vec2<f32>(cx, cy);
+    if zoom == 0.0 { return sample_at(in.uv); }
+    let steps = 8u;
+    var acc = vec4<f32>(0.0);
+    let uv = in.uv;
+    for (var i = 0u; i < steps; i++) {
+        let t = (f32(i) + 0.5) / (f32(steps));
+        let scale = 1.0 + zoom * t;
+        let sample_uv = center + (uv - center) * scale;
+        if (any(sample_uv < vec2<f32>(0.0)) || any(sample_uv > vec2<f32>(1.0))) {
+            continue;
+        }
+        acc += sample_at(sample_uv);
+    }
+    return sample_at(uv) + (acc - sample_at(uv) * f32(steps)) / f32(steps);
+}
+"#;
+
+const TWIRL_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let strength = u.data[1].x;
+    let radius = u.data[1].y;
+    let center = vec2<f32>(0.5, 0.5);
+    if strength == 0.0 { return sample_at(in.uv); }
+    let delta = in.uv - center;
+    let dist = length(delta);
+    if (dist > radius) { return sample_at(in.uv); }
+    let angle = strength * (1.0 - dist / radius);
+    let s = sin(angle);
+    let c = cos(angle);
+    let rot = mat2x2<f32>(c, -s, s, c);
+    let sample_uv = center + rot * delta;
+    return sample_at(sample_uv);
+}
+"#;
+
+const WAVEWARP_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let amplitude = u.data[1].x;
+    let wavelength = u.data[1].y;
+    let angle = u.data[1].z;
+    if amplitude == 0.0 || wavelength == 0.0 { return sample_at(in.uv); }
+    let dir = vec2<f32>(cos(angle), sin(angle));
+    let perp = vec2<f32>(-dir.y, dir.x);
+    let phase = dot(in.uv, dir) / wavelength;
+    let offset = perp * sin(phase * 6.283185) * amplitude;
+    return sample_at(in.uv + offset);
+}
+"#;
+
+const GLITCH_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let intensity = u.data[1].x;
+    let block_height = u.data[1].y;
+    if intensity == 0.0 || block_height <= 0.0 { return sample_at(in.uv); }
+    let uv = in.uv;
+    let row = floor(uv.y / (block_height / u.data[3].y)) * block_height;
+    let shift = fract(sin(row * 12.9898 + u.data[1].z * 100.0) * 43758.5453) * intensity * 0.2 - intensity * 0.1;
+    return sample_at(vec2<f32>(clamp(uv.x + shift, 0.0, 1.0), uv.y));
+}
+"#;
+
+const CHROMAKEY_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let key = vec3<f32>(u.data[1].x, u.data[1].y, u.data[1].z);
+    let tolerance = u.data[1].w;
+    let softness = u.data[2].x;
+    let c = sample_at(in.uv);
+    if (c.a == 0.0) { return vec4<f32>(0.0); }
+    let rgb = c.rgb / c.a;
+    let dist = length(rgb - key);
+    let alpha = smoothstep(tolerance, tolerance + softness, dist);
+    let out_alpha = c.a * alpha;
+    return vec4<f32>(c.rgb * alpha, out_alpha);
+}
+"#;
+
+const LEVELS_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let in_black = u.data[1].x;
+    let in_white = u.data[1].y;
+    let gamma = u.data[1].z;
+    let out_black = u.data[1].w;
+    let out_white = u.data[2].x;
+    let c = sample_at(in.uv);
+    if (c.a == 0.0) { return vec4<f32>(0.0); }
+    let rgb = c.rgb / c.a;
+    var out_rgb = (rgb - in_black) / max(in_white - in_black, 0.001);
+    out_rgb = clamp(out_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    out_rgb = pow(out_rgb, vec3<f32>(1.0 / gamma));
+    out_rgb = out_rgb * (out_white - out_black) + out_black;
+    return vec4<f32>(out_rgb * c.a, c.a);
+}
+"#;
+
+const DUOTONE_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let color1 = vec3<f32>(u.data[1].x, u.data[1].y, u.data[1].z);
+    let amount = u.data[1].w;
+    let color2 = vec3<f32>(u.data[2].x, u.data[2].y, u.data[2].z);
+    let c = sample_at(in.uv);
+    if (c.a == 0.0) { return vec4<f32>(0.0); }
+    let luma = dot(c.rgb / c.a, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let duo = mix(color1, color2, luma);
+    let mixed = mix(c.rgb / c.a, duo, u.data[1].w);
+    return vec4<f32>(mixed * c.a, c.a);
+}
+"#;
+
 pub struct WgpuCanvas {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -592,6 +948,14 @@ pub struct WgpuCanvas {
     rgbsplit_pipeline: wgpu::RenderPipeline,
     scanlines_pipeline: wgpu::RenderPipeline,
     temperature_pipeline: wgpu::RenderPipeline,
+    directionalblur_pipeline: wgpu::RenderPipeline,
+    radialblur_pipeline: wgpu::RenderPipeline,
+    twirl_pipeline: wgpu::RenderPipeline,
+    wavewarp_pipeline: wgpu::RenderPipeline,
+    glitch_pipeline: wgpu::RenderPipeline,
+    chromakey_pipeline: wgpu::RenderPipeline,
+    levels_pipeline: wgpu::RenderPipeline,
+    duotone_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
@@ -741,6 +1105,54 @@ impl WgpuCanvas {
             "am-temperature-pipeline",
             &format!("{COMMON_WGSL}\n{TEMPERATURE_FRAG}"),
         );
+        let directionalblur_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-directionalblur-pipeline",
+            &format!("{COMMON_WGSL}\n{DIRECTIONALBLUR_FRAG}"),
+        );
+        let radialblur_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-radialblur-pipeline",
+            &format!("{COMMON_WGSL}\n{RADIALBLUR_FRAG}"),
+        );
+        let twirl_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-twirl-pipeline",
+            &format!("{COMMON_WGSL}\n{TWIRL_FRAG}"),
+        );
+        let wavewarp_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-wavewarp-pipeline",
+            &format!("{COMMON_WGSL}\n{WAVEWARP_FRAG}"),
+        );
+        let glitch_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-glitch-pipeline",
+            &format!("{COMMON_WGSL}\n{GLITCH_FRAG}"),
+        );
+        let chromakey_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-chromakey-pipeline",
+            &format!("{COMMON_WGSL}\n{CHROMAKEY_FRAG}"),
+        );
+        let levels_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-levels-pipeline",
+            &format!("{COMMON_WGSL}\n{LEVELS_FRAG}"),
+        );
+        let duotone_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-duotone-pipeline",
+            &format!("{COMMON_WGSL}\n{DUOTONE_FRAG}"),
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("am-canvas-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -768,6 +1180,14 @@ impl WgpuCanvas {
             rgbsplit_pipeline,
             scanlines_pipeline,
             temperature_pipeline,
+            directionalblur_pipeline,
+            radialblur_pipeline,
+            twirl_pipeline,
+            wavewarp_pipeline,
+            glitch_pipeline,
+            chromakey_pipeline,
+            levels_pipeline,
+            duotone_pipeline,
             bind_group_layout,
             sampler,
         })
@@ -1069,6 +1489,149 @@ impl WgpuCanvas {
                         ));
                     }
                 }
+                EffectPass::DirectionalBlur {
+                    length,
+                    angle,
+                    spread,
+                } => {
+                    if *length > 0.05 {
+                        gpu_passes.push((
+                            14,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*length, *angle, *spread, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::RadialBlur {
+                    zoom,
+                    center_x,
+                    center_y,
+                } => {
+                    if *zoom > 0.001 {
+                        gpu_passes.push((
+                            15,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*zoom, *center_x, *center_y, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Twirl { strength, radius } => {
+                    if strength.abs() > 0.001 && *radius > 0.01 {
+                        gpu_passes.push((
+                            16,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*strength, *radius, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::WaveWarp {
+                    amplitude,
+                    wavelength,
+                    angle,
+                } => {
+                    if *amplitude > 0.01 && *wavelength > 1.0 {
+                        gpu_passes.push((
+                            17,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*amplitude, *wavelength, *angle, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Glitch {
+                    intensity,
+                    block_height,
+                } => {
+                    if *intensity > 0.001 && *block_height > 0.5 {
+                        gpu_passes.push((
+                            18,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*intensity, *block_height, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::ChromaKey {
+                    key,
+                    tolerance,
+                    softness,
+                } => {
+                    gpu_passes.push((
+                        19,
+                        Uniforms {
+                            data: [
+                                [1.0, 1.0, 1.0, 0.0],
+                                [key[0], key[1], key[2], *tolerance],
+                                [*softness, 0.0, 0.0, 0.0],
+                                [width as f32, height as f32, 0.0, 0.0],
+                            ],
+                        },
+                    ));
+                }
+                EffectPass::Levels {
+                    in_black,
+                    in_white,
+                    gamma,
+                    out_black,
+                    out_white,
+                } => {
+                    gpu_passes.push((
+                        20,
+                        Uniforms {
+                            data: [
+                                [1.0, 1.0, 1.0, 0.0],
+                                [*in_black, *in_white, *gamma, *out_black],
+                                [*out_white, 0.0, 0.0, 0.0],
+                                [width as f32, height as f32, 0.0, 0.0],
+                            ],
+                        },
+                    ));
+                }
+                EffectPass::Duotone {
+                    color1,
+                    color2,
+                    amount,
+                } => {
+                    gpu_passes.push((
+                        21,
+                        Uniforms {
+                            data: [
+                                [1.0, 1.0, 1.0, 0.0],
+                                [color1[0], color1[1], color1[2], *amount],
+                                [color2[0], color2[1], color2[2], 0.0],
+                                [width as f32, height as f32, 0.0, 0.0],
+                            ],
+                        },
+                    ));
+                }
             }
         }
         if gpu_passes.is_empty() {
@@ -1121,6 +1684,15 @@ impl WgpuCanvas {
                 10 => &self.posterize_pipeline,
                 11 => &self.rgbsplit_pipeline,
                 12 => &self.scanlines_pipeline,
+                13 => &self.temperature_pipeline,
+                14 => &self.directionalblur_pipeline,
+                15 => &self.radialblur_pipeline,
+                16 => &self.twirl_pipeline,
+                17 => &self.wavewarp_pipeline,
+                18 => &self.glitch_pipeline,
+                19 => &self.chromakey_pipeline,
+                20 => &self.levels_pipeline,
+                21 => &self.duotone_pipeline,
                 _ => &self.temperature_pipeline,
             };
             let mut encoder = self
@@ -1835,5 +2407,39 @@ mod tests {
             ],
             "{passes:?}"
         );
+    }
+
+    #[test]
+    fn new_effects_map_to_gpu_passes() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="NewFX" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <fillColor value="#ffff0000" />
+    <effect id="directionalblur"><property name="length" value="30" /><property name="angle" value="45" /></effect>
+    <effect id="radialblur"><property name="zoom" value="0.2" /><property name="center" value="0.5,0.5" /></effect>
+    <effect id="twirl"><property name="strength" value="0.2" /><property name="radius" value="0.4" /></effect>
+    <effect id="wavewarp"><property name="amplitude" value="5" /><property name="wavelength" value="25" /></effect>
+    <effect id="glitch"><property name="intensity" value="0.6" /><property name="blockHeight" value="15" /></effect>
+    <effect id="chromakey"><property name="key" value="#00ff00" /><property name="tolerance" value="0.3" /><property name="softness" value="0.2" /></effect>
+    <effect id="levels"><property name="inBlack" value="0.1" /><property name="inWhite" value="0.9" /><property name="gamma" value="1.5" /></effect>
+    <effect id="duotone"><property name="color1" value="#0000ff" /><property name="color2" value="#ffff00" /><property name="amount" value="0.8" /></effect>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let passes = effect_passes_from_scene(&scene, 0);
+        // Check all new effects are present (order may vary based on XML parsing)
+        assert_eq!(passes.len(), 8);
+        let types: Vec<_> = passes.iter().map(|p| format!("{:?}", p)).collect();
+        let types_str = types.join(", ");
+        println!("passes: {}", types_str);
+        assert!(types_str.contains("DirectionalBlur"));
+        assert!(types_str.contains("RadialBlur"));
+        assert!(types_str.contains("Twirl"));
+        assert!(types_str.contains("WaveWarp"));
+        assert!(types_str.contains("Glitch"));
+        assert!(types_str.contains("ChromaKey"));
+        assert!(types_str.contains("Levels"));
+        assert!(types_str.contains("Duotone"));
     }
 }

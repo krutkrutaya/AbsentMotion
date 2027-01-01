@@ -59,6 +59,6 @@ This is a test branch for the rewrite. Working so far:
 
 Known to be unfinished / next:
 
-- Real-time video playback in the editor with LRU frame caching, full drawing animation, more native effect WGSL passes, font asset loading (woff2/ttf from `testdata/fonts`).
+- Real-time video playback in the editor with LRU frame caching, full drawing animation, more native effect WGSL passes (directional blur, radial blur, twirl, wave warp, glitch, chroma key, levels, duotone now implemented), font asset loading (woff2/ttf from `testdata/fonts`).
 - Full Alight Motion project import/export format (XML and ZIP archive both ways) and remaining MCP parity tools.
 - More MCP tools matching the original server.
