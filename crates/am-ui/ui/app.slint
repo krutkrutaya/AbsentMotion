@@ -37,6 +37,8 @@ export component AppWindow inherits Window {
     callback toggle-layer-visible();
     callback duplicate-layer();
     callback delete-layer();
+    callback move-layer-up();
+    callback move-layer-down();
     callback export-gif();
     callback export-mp4();
 
@@ -89,6 +91,11 @@ export component AppWindow inherits Window {
                         spacing: 4px;
                         Button { text: "Duplicate"; clicked => { root.duplicate-layer(); } }
                         Button { text: "Delete"; clicked => { root.delete-layer(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Button { text: "↑ Up"; clicked => { root.move-layer-up(); } }
+                        Button { text: "↓ Down"; clicked => { root.move-layer-down(); } }
                     }
                     ScrollView {
                         vertical-stretch: 1;

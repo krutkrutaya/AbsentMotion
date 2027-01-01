@@ -127,6 +127,10 @@ impl McpServer {
                 | "set_effect"
                 | "remove_effect"
                 | "add_marker"
+                | "delete_marker"
+                | "reorder_layer"
+                | "set_layer_parent"
+                | "set_project_settings"
                 | "set_keyframe"
                 | "delete_keyframes"
                 | "split_layer"
@@ -543,6 +547,78 @@ impl McpServer {
                 self.store.save(id, &scene)?;
                 Ok(json!({ "time": time, "beat": beat }).to_string())
             }
+            "list_markers" => {
+                let id = required_str(args, "project")?;
+                let scene = self.store.load(id)?;
+                serde_json::to_string_pretty(&scene.markers()).map_err(|e| e.to_string())
+            }
+            "delete_marker" => {
+                let id = required_str(args, "project")?;
+                let time = args.get("time").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let mut scene = self.store.load(id)?;
+                let removed = scene.remove_marker(time);
+                if removed == 0 {
+                    return Err(format!("no marker at time {time}ms"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "time": time, "removed": removed }).to_string())
+            }
+            "reorder_layer" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let delta = args.get("delta").and_then(Value::as_i64).unwrap_or(-1) as i32;
+                let mut scene = self.store.load(id)?;
+                if !scene.reorder_layer(layer, delta) {
+                    return Err(format!("cannot reorder layer {layer} by delta {delta}"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer, "delta": delta }).to_string())
+            }
+            "set_layer_parent" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let parent = args.get("parent").and_then(Value::as_i64);
+                let mut scene = self.store.load(id)?;
+                let parent_str = parent.map(|p| p.to_string());
+                if !scene.set_layer_attr(layer, "parent", parent_str.as_deref()) {
+                    return Err(format!("layer {layer} not found"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer, "parent": parent }).to_string())
+            }
+            "get_keyframes" => {
+                let id = required_str(args, "project")?;
+                let layer = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let target = args.get("property").and_then(Value::as_str);
+                let scene = self.store.load(id)?;
+                let keys = scene.layer_keyframes(layer, target);
+                Ok(json!(keys.unwrap_or(Value::Null)).to_string())
+            }
+            "set_project_settings" => {
+                let id = required_str(args, "project")?;
+                let mut scene = self.store.load(id)?;
+                let title = args.get("title").and_then(Value::as_str);
+                let width = args.get("width").and_then(Value::as_u64).map(|v| v as u32);
+                let height = args.get("height").and_then(Value::as_u64).map(|v| v as u32);
+                let fps = args.get("fps").and_then(Value::as_u64).map(|v| v as u32);
+                let total_time = args
+                    .get("totalTime")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32);
+                let bgcolor = args.get("bgcolor").and_then(Value::as_str);
+                scene.set_project_settings(title, width, height, fps, total_time, bgcolor);
+                self.store.save(id, &scene)?;
+                Ok(json!({ "title": title, "width": width, "height": height, "fps": fps, "totalTime": total_time, "bgcolor": bgcolor }).to_string())
+            }
             "export_video" => {
                 let id = required_str(args, "project")?;
                 let scene = self.store.load(id)?;
@@ -804,6 +880,36 @@ fn tool_list() -> Value {
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "time": { "type": "integer" }, "beat": { "type": "boolean" } }, "required": ["project", "time"], "additionalProperties": false }
         },
         {
+            "name": "list_markers",
+            "description": "List all bookmarks/markers in a project.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
+        },
+        {
+            "name": "delete_marker",
+            "description": "Remove a bookmark/marker at a specific time.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "time": { "type": "integer" } }, "required": ["project", "time"], "additionalProperties": false }
+        },
+        {
+            "name": "reorder_layer",
+            "description": "Move a layer up/down in the layer stack. delta=-1 moves up, 1 moves down.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "delta": { "type": "integer" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "set_layer_parent",
+            "description": "Set or clear a layer's parent (for hierarchical transforms).",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "parent": { "type": "integer" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "get_keyframes",
+            "description": "Get keyframes for a layer property (or all properties if none specified).",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "property": { "type": "string" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "set_project_settings",
+            "description": "Change project title, size, fps, duration, or background color.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "title": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "fps": { "type": "integer" }, "totalTime": { "type": "integer" }, "bgcolor": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
+        },
+        {
             "name": "export_video",
             "description": "Export the project as PNG, GIF, MP4 (ffmpeg) or WAV (mixed scene audio) and return the path.",
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "format": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "fps": { "type": "integer" }, "start_ms": { "type": "integer" }, "end_ms": { "type": "integer" }, "out": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
@@ -1048,5 +1154,94 @@ mod tests {
         let bytes = std::fs::read(&wav_out).unwrap();
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
+    }
+
+    #[test]
+    fn markers_keyframes_ordering_and_settings_tools_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let server = server(dir.path(), base);
+        let created = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "create_project", "arguments": { "id": "t1", "title": "T1", "width": 100, "height": 100, "totalTime": 1000, "fps": 30 } } }))
+            .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+
+        for (id, time) in [(2, 100), (3, 500)] {
+            let r = server
+                .handle(&json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": "add_marker", "arguments": { "project": "t1", "time": time } } }))
+                .unwrap();
+            assert_eq!(r["result"]["isError"], false, "{r}");
+        }
+        let listed = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "list_markers", "arguments": { "project": "t1" } } }))
+            .unwrap();
+        let markers = listed["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            markers.contains("100") && markers.contains("500"),
+            "{markers}"
+        );
+        let removed = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "delete_marker", "arguments": { "project": "t1", "time": 100 } } }))
+            .unwrap();
+        assert_eq!(removed["result"]["isError"], false, "{removed}");
+        let scene = server.store.load("t1").unwrap();
+        assert_eq!(scene.markers().len(), 1);
+
+        // Shapes for ordering
+        let a = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": "add_shape", "arguments": { "project": "t1", "label": "A" } } }))
+            .unwrap();
+        let a_id: i64 =
+            serde_json::from_str::<Value>(a["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap()["layer"]
+                .as_i64()
+                .unwrap();
+        let b = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "add_shape", "arguments": { "project": "t1", "label": "B" } } }))
+            .unwrap();
+        let b_id: i64 =
+            serde_json::from_str::<Value>(b["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap()["layer"]
+                .as_i64()
+                .unwrap();
+        let reordered = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "reorder_layer", "arguments": { "project": "t1", "layer": b_id, "delta": -1 } } }))
+            .unwrap();
+        assert_eq!(reordered["result"]["isError"], false, "{reordered}");
+        let scene = server.store.load("t1").unwrap();
+        let order: Vec<i64> = scene.layers_at(0).iter().map(|l| l.id()).collect();
+        let b_pos = order.iter().position(|&id| id == b_id).unwrap();
+        let a_pos = order.iter().position(|&id| id == a_id).unwrap();
+        assert!(b_pos < a_pos, "B should now be before A: {order:?}");
+
+        let parented = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": { "name": "set_layer_parent", "arguments": { "project": "t1", "layer": a_id, "parent": b_id } } }))
+            .unwrap();
+        assert_eq!(parented["result"]["isError"], false, "{parented}");
+        let scene = server.store.load("t1").unwrap();
+        assert_eq!(
+            scene.layer_node(a_id).unwrap().get("parent"),
+            Some(b_id.to_string().as_str())
+        );
+
+        let kf = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": { "name": "set_keyframe", "arguments": { "project": "t1", "layer": a_id, "property": "location", "time": 0, "value": "10,10,0" } } }))
+            .unwrap();
+        assert_eq!(kf["result"]["isError"], false, "{kf}");
+        let keys = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": { "name": "get_keyframes", "arguments": { "project": "t1", "layer": a_id } } }))
+            .unwrap();
+        let keys_text = keys["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(keys_text.contains("location"), "{keys_text}");
+        assert!(keys_text.contains("10,10,0"), "{keys_text}");
+
+        let settings = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": { "name": "set_project_settings", "arguments": { "project": "t1", "title": "Renamed", "fps": 60, "totalTime": 2000 } } }))
+            .unwrap();
+        assert_eq!(settings["result"]["isError"], false, "{settings}");
+        let scene = server.store.load("t1").unwrap();
+        assert_eq!(scene.title(), "Renamed");
+        assert_eq!(scene.fps(), 60);
+        assert_eq!(scene.total_time(), 2000);
     }
 }

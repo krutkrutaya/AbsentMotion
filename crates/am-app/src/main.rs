@@ -270,6 +270,30 @@ impl AppState {
         }
     }
 
+    fn move_selected_layer_up(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        if self.scene.reorder_layer(layer_id, -1) {
+            self.status = format!("moved layer {layer_id} up");
+        } else {
+            self.status = "cannot move layer further up".to_string();
+        }
+    }
+
+    fn move_selected_layer_down(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        if self.scene.reorder_layer(layer_id, 1) {
+            self.status = format!("moved layer {layer_id} down");
+        } else {
+            self.status = "cannot move layer further down".to_string();
+        }
+    }
+
     fn export_animation(&mut self, format: ExportFormat) {
         let width = self.scene.width().clamp(16, 1280);
         let height = self.scene.height().clamp(16, 1280);
@@ -478,6 +502,22 @@ fn run_gui() -> Result<(), String> {
         let weak = weak.clone();
         window.on_delete_layer(move || {
             state.borrow_mut().delete_selected_layer();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_move_layer_up(move || {
+            state.borrow_mut().move_selected_layer_up();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_move_layer_down(move || {
+            state.borrow_mut().move_selected_layer_down();
             refresh(&weak, &state);
         });
     }

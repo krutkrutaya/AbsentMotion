@@ -1092,6 +1092,9 @@ mod tests {
 
     #[test]
     fn hybrid_renderer_applies_effect_only_to_the_effected_layer() {
+        let _guard = wgpu_renderer::test_canvas_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let renderer = HybridRenderer::new(true);
         if !renderer.has_gpu() {
             return;

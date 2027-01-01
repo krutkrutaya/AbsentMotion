@@ -1252,13 +1252,37 @@ fn make_pipeline(
 }
 
 #[cfg(test)]
+pub(crate) fn test_canvas_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use am_core::Scene;
 
-    fn canvas() -> Option<WgpuCanvas> {
+    struct CanvasGuard {
+        _guard: std::sync::MutexGuard<'static, ()>,
+        canvas: WgpuCanvas,
+    }
+
+    impl std::ops::Deref for CanvasGuard {
+        type Target = WgpuCanvas;
+        fn deref(&self) -> &WgpuCanvas {
+            &self.canvas
+        }
+    }
+
+    fn canvas() -> Option<CanvasGuard> {
+        let guard = test_canvas_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match WgpuCanvas::new() {
-            Ok(c) => Some(c),
+            Ok(canvas) => Some(CanvasGuard {
+                _guard: guard,
+                canvas,
+            }),
             Err(e) => {
                 eprintln!("wgpu adapter unavailable, skipping: {e}");
                 None

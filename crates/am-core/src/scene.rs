@@ -734,6 +734,145 @@ impl Scene {
         true
     }
 
+    pub fn markers(&self) -> Vec<Value> {
+        self.node
+            .children
+            .iter()
+            .filter(|c| c.name == "bookmark")
+            .map(|c| {
+                json!({
+                    "time": c.get("t").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0),
+                    "beat": c.get("beat") == Some("1"),
+                })
+            })
+            .collect()
+    }
+
+    pub fn remove_marker(&mut self, time_ms: i32) -> usize {
+        let before = self.node.children.len();
+        self.node.children.retain(|c| {
+            !(c.name == "bookmark"
+                && c.get("t").and_then(|v| v.parse::<i32>().ok()) == Some(time_ms))
+        });
+        before - self.node.children.len()
+    }
+
+    pub fn reorder_layer(&mut self, layer_id: i64, delta: i32) -> bool {
+        let layer_positions: Vec<usize> = self
+            .node
+            .children
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| LAYER_TAGS.contains(&c.name.as_str()))
+            .map(|(i, _)| i)
+            .collect();
+        let Some(pos_index) = layer_positions.iter().position(|&i| {
+            self.node.children[i]
+                .get("id")
+                .and_then(|v| v.parse::<i64>().ok())
+                == Some(layer_id)
+        }) else {
+            return false;
+        };
+        let target_index = pos_index as i32 + delta;
+        if target_index < 0 || target_index as usize >= layer_positions.len() {
+            return false;
+        }
+        let a = layer_positions[pos_index];
+        let b = layer_positions[target_index as usize];
+        self.node.children.swap(a, b);
+        true
+    }
+
+    pub fn layer_keyframes(&self, layer_id: i64, target: Option<&str>) -> Option<Value> {
+        let node = self.layer_node(layer_id)?;
+        let mut out = serde_json::Map::new();
+        let mut collect = |name: String, kf_node: &XmlNode| {
+            let keys: Vec<Value> = keyframes_of(kf_node)
+                .into_iter()
+                .map(|k| {
+                    json!({
+                        "t": k.t,
+                        "v": k.v,
+                        "e": k.e,
+                    })
+                })
+                .collect();
+            if !keys.is_empty() {
+                out.insert(name, json!(keys));
+            }
+        };
+        if let Some(transform) = node.child("transform") {
+            for child in &transform.children {
+                if let Some(target) = target {
+                    if child.name != target {
+                        continue;
+                    }
+                }
+                collect(child.name.clone(), child);
+            }
+        }
+        for prop in node.children_named("property") {
+            let name = prop.get("name").unwrap_or("").to_string();
+            if let Some(target) = target {
+                if name != target {
+                    continue;
+                }
+            }
+            collect(name, prop);
+        }
+        Some(Value::Object(out))
+    }
+
+    pub fn set_project_settings(
+        &mut self,
+        title: Option<&str>,
+        width: Option<u32>,
+        height: Option<u32>,
+        fps: Option<u32>,
+        total_time: Option<u32>,
+        bgcolor: Option<&str>,
+    ) -> bool {
+        if let Some(title) = title {
+            let node = self.node.clone().with("title", Some(title));
+            self.node = node;
+        }
+        if let Some(width) = width {
+            let node = self.node.clone().with("width", Some(&width.to_string()));
+            self.node = node;
+            let node = self
+                .node
+                .clone()
+                .with("exportWidth", Some(&width.to_string()));
+            self.node = node;
+        }
+        if let Some(height) = height {
+            let node = self.node.clone().with("height", Some(&height.to_string()));
+            self.node = node;
+            let node = self
+                .node
+                .clone()
+                .with("exportHeight", Some(&height.to_string()));
+            self.node = node;
+        }
+        if let Some(fps) = fps {
+            let node = self.node.clone().with("fps", Some(&fps.to_string()));
+            self.node = node;
+        }
+        if let Some(total_time) = total_time {
+            let node = self
+                .node
+                .clone()
+                .with("totalTime", Some(&total_time.to_string()));
+            self.node = node;
+        }
+        if let Some(bgcolor) = bgcolor {
+            let node = self.node.clone().with("bgcolor", Some(bgcolor));
+            self.node = node;
+        }
+        true
+    }
+
     pub fn set_keyframe(&mut self, layer_id: i64, target: &str, time_ms: i32, value: &str) -> bool {
         let Some(node) = self.layer_node(layer_id).cloned() else {
             return false;
