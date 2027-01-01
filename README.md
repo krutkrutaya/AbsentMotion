@@ -21,7 +21,7 @@ testdata          sample scenes/media
 ## Build and test
 
 ```bash
-cargo test --workspace
+cargo test --workspace      # 11,315 tests (am-core tests/tests.rs has ~9k generated checks)
 cargo build -p am-app
 cargo run -p am-app
 ```
