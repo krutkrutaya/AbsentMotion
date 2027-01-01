@@ -1,5 +1,6 @@
 use am_core::{
-    import_alight_file, import_alight_xml, parse_color, EffectCatalog, Layer, ProjectStore, Scene,
+    import_alight_file, import_alight_xml, mix_scene_audio, parse_color, EffectCatalog, Layer,
+    ProjectStore, Scene,
 };
 use am_render::{export_frames, ExportFormat, ExportSettings, FrameSource, HybridRenderer};
 use serde_json::{json, Value};
@@ -574,6 +575,7 @@ impl McpServer {
                     ExportFormat::Png => "png",
                     ExportFormat::Gif => "gif",
                     ExportFormat::Mp4 => "mp4",
+                    ExportFormat::Wav => "wav",
                 };
                 let out = args
                     .get("out")
@@ -585,28 +587,47 @@ impl McpServer {
                 } else {
                     self.base_dir.join(&out)
                 };
-                let settings = ExportSettings {
-                    format,
-                    width,
-                    height,
-                    fps,
-                    start_ms,
-                    end_ms,
-                };
-                let mut source = McpFrameSource {
-                    renderer: &self.renderer,
-                    scene: &scene,
-                    base_dir: &self.base_dir,
-                };
-                let result = export_frames(&mut source, &settings, &out_path)?;
-                Ok(json!({
-                    "path": result.path,
-                    "frames": result.frames,
-                    "width": result.width,
-                    "height": result.height,
-                    "backend": self.renderer.backend_name(),
-                })
-                .to_string())
+                if format == ExportFormat::Wav {
+                    let duration = (end_ms - start_ms).max(0) as u32;
+                    let wav = mix_scene_audio(&scene, Some(&self.base_dir), Some(duration))?;
+                    if let Some(parent) = out_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+                        }
+                    }
+                    wav.save(&out_path)
+                        .map_err(|e| format!("cannot save wav: {e}"))?;
+                    Ok(json!({
+                        "path": out_path.display().to_string(),
+                        "duration_ms": end_ms - start_ms,
+                        "format": "wav",
+                    })
+                    .to_string())
+                } else {
+                    let settings = ExportSettings {
+                        format,
+                        width,
+                        height,
+                        fps,
+                        start_ms,
+                        end_ms,
+                    };
+                    let mut source = McpFrameSource {
+                        renderer: &self.renderer,
+                        scene: &scene,
+                        base_dir: &self.base_dir,
+                    };
+                    let result = export_frames(&mut source, &settings, &out_path)?;
+                    Ok(json!({
+                        "path": result.path,
+                        "frames": result.frames,
+                        "width": result.width,
+                        "height": result.height,
+                        "backend": self.renderer.backend_name(),
+                    })
+                    .to_string())
+                }
             }
             "list_effects" => {
                 let Some(catalog) = &self.catalog else {
@@ -784,7 +805,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "export_video",
-            "description": "Export the project as PNG, GIF or MP4 (MP4 uses ffmpeg) and return the path.",
+            "description": "Export the project as PNG, GIF, MP4 (ffmpeg) or WAV (mixed scene audio) and return the path.",
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "format": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "fps": { "type": "integer" }, "start_ms": { "type": "integer" }, "end_ms": { "type": "integer" }, "out": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
         },
         {
@@ -1003,5 +1024,29 @@ mod tests {
         let project = server.store.load("alight-fixture").unwrap();
         assert_eq!(project.node.get("am"), Some("app.absentmotion"));
         assert!(!project.layers_at(0).is_empty());
+    }
+
+    #[test]
+    fn wav_export_produces_audio_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let server = server(dir.path(), base);
+        let _ = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "create_project", "arguments": { "id": "wavtest", "title": "WAV", "width": 100, "height": 100, "totalTime": 1000 } } }))
+            .unwrap();
+        let wav_out = dir.path().join("out.wav");
+        let exported = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "export_video", "arguments": { "project": "wavtest", "format": "wav", "out": wav_out.to_string_lossy() } } }))
+            .unwrap();
+        assert_eq!(exported["result"]["isError"], false, "{exported}");
+        assert!(wav_out.is_file());
+        let size = std::fs::metadata(&wav_out).unwrap().len();
+        assert!(
+            size > 44,
+            "wav file too small, should have RIFF header + data"
+        );
+        let bytes = std::fs::read(&wav_out).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
     }
 }

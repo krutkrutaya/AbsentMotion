@@ -7,6 +7,7 @@ pub enum ExportFormat {
     Png,
     Gif,
     Mp4,
+    Wav,
 }
 
 impl ExportFormat {
@@ -15,6 +16,7 @@ impl ExportFormat {
             "png" | "frame" => Some(Self::Png),
             "gif" => Some(Self::Gif),
             "mp4" | "mov" | "webm" | "video" => Some(Self::Mp4),
+            "wav" | "audio" => Some(Self::Wav),
             _ => None,
         }
     }
@@ -75,6 +77,7 @@ pub fn export_frames(
         }
         ExportFormat::Gif => export_gif(source, settings, out),
         ExportFormat::Mp4 => export_mp4(source, settings, out),
+        ExportFormat::Wav => Err("wav export is audio-only; use mix_scene_audio".to_string()),
     }
 }
 
@@ -353,6 +356,7 @@ mod tests {
         assert_eq!(ExportFormat::parse("mp4"), Some(ExportFormat::Mp4));
         assert_eq!(ExportFormat::parse("gif"), Some(ExportFormat::Gif));
         assert_eq!(ExportFormat::parse("avi"), None);
+        assert_eq!(ExportFormat::parse("wav"), Some(ExportFormat::Wav));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

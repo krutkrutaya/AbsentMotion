@@ -1,4 +1,4 @@
-use am_core::{import_alight_file, EffectCatalog, ProjectStore, Scene, XmlNode};
+use am_core::{import_alight_file, mix_scene_audio, EffectCatalog, ProjectStore, Scene, XmlNode};
 use am_mcp::McpServer;
 use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
@@ -516,6 +516,7 @@ fn run_export(args: &[String]) -> Result<(), String> {
         ExportFormat::Png => "build/rust-export.png",
         ExportFormat::Gif => "build/rust-export.gif",
         ExportFormat::Mp4 => "build/rust-export.mp4",
+        ExportFormat::Wav => "build/rust-export.wav",
     };
     let out = arg_value(args, "--out").unwrap_or_else(|| default_out.to_string());
     let out_path = if Path::new(&out).is_absolute() {
@@ -523,6 +524,25 @@ fn run_export(args: &[String]) -> Result<(), String> {
     } else {
         base.join(&out)
     };
+    if format == ExportFormat::Wav {
+        let duration = (end_ms - start_ms).max(0) as u32;
+        let wav = mix_scene_audio(&scene, Some(&base), Some(duration))?;
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+        }
+        wav.save(&out_path)
+            .map_err(|e| format!("cannot save wav: {e}"))?;
+        println!(
+            "exported '{}' (duration {}ms) as WAV -> {}",
+            scene.title(),
+            end_ms - start_ms,
+            out_path.display()
+        );
+        return Ok(());
+    }
     let renderer = HybridRenderer::new(!args.iter().any(|a| a == "--no-gpu"));
     let settings = ExportSettings {
         format,
