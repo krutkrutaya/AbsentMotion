@@ -55,11 +55,11 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 - Export pipeline: PNG still, animated GIF (`gif` crate), MP4 via ffmpeg stdin piping (PNG/GIF/MP4 tested in CI/host tests).
 - wgpu canvas: per-effect WGSL pipelines on offscreen ping-pong textures (separable box blur, glow/bloom, brightness/contrast/saturation/vignette grade, chromatic split, pixelate, hue rotation, invert); parameters come from active layers' `<effect>` nodes via `effect_passes_from_scene`; fullscreen-triangle shaders + readback.
 - Slint editor: project title, layers list, effects list (scrollable), preview image, timeline slider, playback timer, new/open/save/export PNG.
-- MCP backend (22 tools): `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer_visible`, `set_layer`, `get_layer`, `duplicate_layer`, `delete_layer`, `add_effect`, `set_effect`, `remove_effect`, `list_effects`, `describe_effect`, `add_marker`, `set_keyframe`, `delete_keyframes`, `split_layer`, `undo`, `render_frame`, `export_video` (PNG/GIF/MP4).
+- MCP backend (23 tools): `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer_visible`, `set_layer`, `get_layer`, `duplicate_layer`, `delete_layer`, `add_effect`, `set_effect`, `remove_effect`, `list_effects`, `describe_effect`, `add_marker`, `set_keyframe`, `delete_keyframes`, `split_layer`, `undo`, `import_alight` (XML/ZIP), `render_frame`, `export_video` (PNG/GIF/MP4).
 
 Known to be unfinished / next:
 
 - More native effects on the wgpu canvas (chromatic/pixelate/hue/invert/etc. WGSL passes; per-layer offscreen application).
-- Real-time video playback in the editor, full drawing/text animation, more native effect WGSL passes, Alight Motion project import.
+- Real-time video playback in the editor, full drawing/text animation, more native effect WGSL passes. Alight Motion project import (XML/ZIP) via `import_alight` tool + CLI `--import-alight`.
 - Full Alight Motion project import/export format and remaining MCP parity tools.
 - More MCP tools matching the Kotlin server.

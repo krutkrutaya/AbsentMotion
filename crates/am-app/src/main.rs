@@ -1,4 +1,4 @@
-use am_core::{EffectCatalog, ProjectStore, Scene, XmlNode};
+use am_core::{import_alight_file, EffectCatalog, ProjectStore, Scene, XmlNode};
 use am_mcp::McpServer;
 use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
@@ -550,6 +550,40 @@ fn run_export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_import_alight(args: &[String]) -> Result<(), String> {
+    let path = arg_value(args, "--import-alight")
+        .ok_or_else(|| "missing path after --import-alight".to_string())?;
+    let base = find_base_dir();
+    let catalog = EffectCatalog::load_dir(&base.join("assets/effects")).ok();
+    let full = if Path::new(&path).is_absolute() {
+        PathBuf::from(&path)
+    } else {
+        base.join(&path)
+    };
+    let imported = import_alight_file(&full, catalog.as_ref(), Some(&base))?;
+    let id = arg_value(args, "--id").unwrap_or_else(|| {
+        let derived = am_core::store::sanitize_id(&imported.scene.title());
+        if derived == "project" {
+            "imported".to_string()
+        } else {
+            derived
+        }
+    });
+    let store = ProjectStore::new(base.join("build/rust-projects"));
+    store.save(&id, &imported.scene)?;
+    println!(
+        "imported '{}' as project '{}': {} layers, {} effects mapped, {} unknown, {} media added ({} missing)",
+        imported.scene.title(),
+        id,
+        imported.scene.layer_nodes().len(),
+        imported.mapped_effects,
+        imported.unknown_effects.len(),
+        imported.added_media,
+        imported.missing_media.len()
+    );
+    Ok(())
+}
+
 fn run_mcp() -> Result<(), String> {
     let base = find_base_dir();
     let store = ProjectStore::new(base.join("build/rust-projects"));
@@ -564,6 +598,7 @@ fn print_help() {
     println!("  am-app --mcp                run the MCP backend over stdio");
     println!("  am-app --headless [--scene file.xml] [--time ms] [--width n] [--height n] [--out file.png] [--no-gpu]");
     println!("  am-app --export <png|gif|mp4> [--scene file.xml] [--out path] [--width n] [--height n] [--fps n] [--start ms] [--end ms] [--no-gpu]");
+    println!("  am-app --import-alight <file.xml|archive> [--id project-id]");
 }
 
 fn main() {
@@ -574,6 +609,8 @@ fn main() {
     }
     let result = if args.iter().any(|a| a == "--mcp") {
         run_mcp()
+    } else if args.iter().any(|a| a == "--import-alight") {
+        run_import_alight(&args)
     } else if args.iter().any(|a| a == "--headless") {
         run_headless(&args)
     } else if args

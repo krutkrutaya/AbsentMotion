@@ -1,4 +1,6 @@
-use am_core::{parse_color, EffectCatalog, Layer, ProjectStore, Scene};
+use am_core::{
+    import_alight_file, import_alight_xml, parse_color, EffectCatalog, Layer, ProjectStore, Scene,
+};
 use am_render::{export_frames, ExportFormat, ExportSettings, FrameSource, HybridRenderer};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -320,6 +322,39 @@ impl McpServer {
                 }
                 self.store.save(id, &scene)?;
                 Ok(json!({ "layer": layer, "effect": effect, "property": property, "value": text }).to_string())
+            }
+            "import_alight" => {
+                let catalog = self.catalog.as_ref();
+                let imported = if let Some(xml) = args.get("xml").and_then(Value::as_str) {
+                    import_alight_xml(xml, catalog, Some(&self.base_dir))?
+                } else if let Some(path) = args.get("path").and_then(Value::as_str) {
+                    let full = if Path::new(path).is_absolute() {
+                        PathBuf::from(path)
+                    } else {
+                        self.base_dir.join(path)
+                    };
+                    import_alight_file(&full, catalog, Some(&self.base_dir))?
+                } else {
+                    return Err("import_alight needs either xml or path".to_string());
+                };
+                let id = args
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .map(|s| am_core::store::sanitize_id(s))
+                    .unwrap_or_else(|| {
+                        let derived = am_core::store::sanitize_id(&imported.scene.title());
+                        if derived == "project" {
+                            "imported".to_string()
+                        } else {
+                            derived
+                        }
+                    });
+                self.store.save(&id, &imported.scene)?;
+                let mut summary = imported.summary();
+                if let Some(object) = summary.as_object_mut() {
+                    object.insert("project".to_string(), json!(id));
+                }
+                serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
             }
             "set_keyframe" => {
                 let id = required_str(args, "project")?;
@@ -693,6 +728,11 @@ fn tool_list() -> Value {
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "effect": { "type": "string" }, "property": { "type": "string" }, "value": {} }, "required": ["project", "layer", "effect", "property", "value"], "additionalProperties": false }
         },
         {
+            "name": "import_alight",
+            "description": "Import an Alight Motion scene XML or archive and save it as a project.",
+            "inputSchema": { "type": "object", "properties": { "path": { "type": "string" }, "xml": { "type": "string" }, "project": { "type": "string" } }, "additionalProperties": false }
+        },
+        {
             "name": "set_keyframe",
             "description": "Set a property value at a time and make it a keyframe.",
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "property": { "type": "string" }, "time": { "type": "integer" }, "value": {} }, "required": ["project", "layer", "property", "time", "value"], "additionalProperties": false }
@@ -950,5 +990,18 @@ mod tests {
             scene.layer_node(layer_id).unwrap().get("endTime"),
             Some("1000")
         );
+
+        let alight_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/alight/effects-fixture.xml");
+        let imported = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "import_alight", "arguments": { "path": "testdata/alight/effects-fixture.xml", "project": "alight-fixture" } } }))
+            .unwrap();
+        let _ = alight_path;
+        assert_eq!(imported["result"]["isError"], false, "{imported}");
+        let text = imported["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("\"project\": \"alight-fixture\""), "{text}");
+        let project = server.store.load("alight-fixture").unwrap();
+        assert_eq!(project.node.get("am"), Some("app.absentmotion"));
+        assert!(!project.layers_at(0).is_empty());
     }
 }
