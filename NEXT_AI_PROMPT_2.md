@@ -7,12 +7,23 @@
 
 ## 📍 CURRENT STATE (2027-01-02, just verified)
 
-**Rust repo:** `C:\Users\varenya\AbsentMotion-Rust` (git: 4 modified + 14 untracked, **NOT committed yet**)  
+**Rust repo:** `C:\Users\varenya\AbsentMotion-Rust` (committed `fa19bf2`, pushed to `absentmotion-rust` main)  
 **Original Kotlin:** `C:\Users\varenya\AbsentMotion` (reference, 390 .kt files — do not modify)  
 **Disk:** 11.47 GB free (target/ cleaned). **Clean after EVERY build.**  
 **Baseline tests:** 11,354 passed / 0 failed across workspace.
 
-### ✅ DONE & UNCOMMITTED (commit this first!)
+> ⚠️ **HARD RULES — DO THESE EVERY SINGLE TIME:**
+> 1. **`rm -rf target/ build/ ~/.cargo/registry` after EVERY build/test run.** Disk drops fast — keep >10 GB free. Never leave `target/` behind.
+> 2. **COMMIT AND PUSH after every verified green step.** Never leave uncommitted work.
+>    ```bash
+>    git add -A
+>    git commit -m "phase N: description"
+>    git push absentmotion-rust rust-rewrite:main
+>    git push varenyasm rust-rewrite            # only after main CI is green
+>    ```
+> 3. **Wait for CI green on `absentmotion-rust` main** before pushing to `varenyasm/AbsentMotion` `rust-rewrite`.
+
+### ✅ DONE (committed `fa19bf2`)
 
 | Crate | Files | Lines | Tests | Status |
 |-------|-------|-------|-------|--------|
