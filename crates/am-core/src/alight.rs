@@ -274,6 +274,51 @@ pub fn import_alight_file(
     import_alight_bytes(&bytes, catalog, base_dir)
 }
 
+pub fn export_alight_xml(scene: &Scene) -> String {
+    let mut node = scene.node.clone();
+    // Set Alight Motion identifiers
+    node.attrs = node
+        .attrs
+        .into_iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "am" | "amplatform" | "amver"))
+        .collect();
+    node.attrs.push((
+        "am".to_string(),
+        "com.alightcreative.motion/5.0.273.1028425".to_string(),
+    ));
+    node.attrs
+        .push(("amplatform".to_string(), "android".to_string()));
+    node.attrs
+        .push(("amver".to_string(), "1028425".to_string()));
+    // Ensure export dimensions exist
+    if !node.attrs.iter().any(|(k, _)| k == "exportWidth") {
+        node.attrs.push((
+            "exportWidth".to_string(),
+            node.get("width").unwrap_or("1080").to_string(),
+        ));
+    }
+    if !node.attrs.iter().any(|(k, _)| k == "exportHeight") {
+        node.attrs.push((
+            "exportHeight".to_string(),
+            node.get("height").unwrap_or("1920").to_string(),
+        ));
+    }
+    // Optionally strip "absent." prefix from effect ids for Alight-native format?
+    // Keep as-is for internal compatibility (fixtures use "absent.*")
+    node.to_xml()
+}
+
+pub fn export_alight_file(scene: &Scene, path: &Path) -> Result<(), String> {
+    let xml = export_alight_xml(scene);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    std::fs::write(path, xml).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,5 +458,43 @@ mod tests {
         let imported = import_alight_xml(xml, None, None).unwrap();
         let ids: HashSet<i64> = imported.scene.layers_at(0).iter().map(|l| l.id()).collect();
         assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn exports_alight_scene_xml_and_round_trips() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Export" width="640" height="360" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="100,100,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="50,50" />
+    <effect id="absent.blur"><property name="strength" value="20" /></effect>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let exported = export_alight_xml(&scene);
+        assert!(exported.contains("com.alightcreative.motion"), "{exported}");
+        assert!(exported.contains("amplatform=\"android\""), "{exported}");
+        assert!(exported.contains("amver=\"1028425\""), "{exported}");
+        assert!(exported.contains("exportWidth=\"640\""), "{exported}");
+        assert!(exported.contains("exportHeight=\"360\""), "{exported}");
+        assert!(exported.contains("absent.blur"), "{exported}");
+        // Re-import the exported XML and confirm it parses cleanly.
+        let reimported = import_alight_xml(&exported, None, None).unwrap();
+        assert_eq!(reimported.scene.title(), "Export");
+        assert_eq!(reimported.scene.layers_at(0).len(), 1);
+    }
+
+    #[test]
+    fn exports_alight_file_to_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let scene = Scene::new("File", 1280, 720, 60, 2000, 0xff112233);
+        let path = dir.path().join("out.xml");
+        export_alight_file(&scene, &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("<scene"), "{text}");
+        assert!(text.contains("title=\"File\""), "{text}");
+        assert!(text.contains("com.alightcreative.motion"), "{text}");
     }
 }

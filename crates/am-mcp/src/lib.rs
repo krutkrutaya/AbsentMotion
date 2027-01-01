@@ -1,6 +1,6 @@
 use am_core::{
-    import_alight_file, import_alight_xml, mix_scene_audio, parse_color, EffectCatalog, Layer,
-    ProjectStore, Scene,
+    export_alight_file, import_alight_file, import_alight_xml, mix_scene_audio, parse_color,
+    EffectCatalog, Layer, ProjectStore, Scene,
 };
 use am_render::{export_frames, ExportFormat, ExportSettings, FrameSource, HybridRenderer};
 use serde_json::{json, Value};
@@ -360,6 +360,26 @@ impl McpServer {
                     object.insert("project".to_string(), json!(id));
                 }
                 serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
+            }
+            "export_alight" => {
+                let id = required_str(args, "project")?;
+                let scene = self.store.load(id)?;
+                let out = args
+                    .get("out")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("build/alight-{id}.xml"));
+                let out_path = if Path::new(&out).is_absolute() {
+                    PathBuf::from(&out)
+                } else {
+                    self.base_dir.join(&out)
+                };
+                export_alight_file(&scene, &out_path)?;
+                Ok(json!({
+                    "path": out_path.display().to_string(),
+                    "title": scene.title(),
+                })
+                .to_string())
             }
             "set_keyframe" => {
                 let id = required_str(args, "project")?;
@@ -830,6 +850,11 @@ fn tool_list() -> Value {
             "inputSchema": { "type": "object", "properties": { "path": { "type": "string" }, "xml": { "type": "string" }, "project": { "type": "string" } }, "additionalProperties": false }
         },
         {
+            "name": "export_alight",
+            "description": "Export a project as an Alight Motion compatible XML scene file.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "out": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
+        },
+        {
             "name": "set_keyframe",
             "description": "Set a property value at a time and make it a keyframe.",
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "property": { "type": "string" }, "time": { "type": "integer" }, "value": {} }, "required": ["project", "layer", "property", "time", "value"], "additionalProperties": false }
@@ -1243,5 +1268,26 @@ mod tests {
         assert_eq!(scene.title(), "Renamed");
         assert_eq!(scene.fps(), 60);
         assert_eq!(scene.total_time(), 2000);
+    }
+
+    #[test]
+    fn export_alight_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let server = server(dir.path(), base);
+        let created = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "create_project", "arguments": { "id": "t2", "title": "Export", "width": 100, "height": 100, "totalTime": 1000 } } }))
+            .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let out = dir.path().join("out.xml");
+        let exported = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "export_alight", "arguments": { "project": "t2", "out": out.to_string_lossy() } } }))
+            .unwrap();
+        assert_eq!(exported["result"]["isError"], false, "{exported}");
+        assert!(out.is_file());
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.contains("com.alightcreative.motion"), "{text}");
+        assert!(text.contains("amplatform=\"android\""), "{text}");
+        assert!(text.contains("amver=\"1028425\""), "{text}");
     }
 }

@@ -7,7 +7,10 @@ pub mod scene;
 pub mod store;
 pub mod xml;
 
-pub use alight::{import_alight_bytes, import_alight_file, import_alight_xml, AlightImport};
+pub use alight::{
+    export_alight_file, export_alight_xml, import_alight_bytes, import_alight_file,
+    import_alight_xml, AlightImport,
+};
 pub use audio::{decode_audio, mix_scene_audio, Wav};
 pub use color::{format_color, lerp_color, parse_color};
 pub use easing::Easing;
