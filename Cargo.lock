@@ -87,7 +87,10 @@ dependencies = [
 name = "am-app"
 version = "6.1.1-rust"
 dependencies = [
+ "am-assets",
  "am-core",
+ "am-desktop",
+ "am-engine",
  "am-mcp",
  "am-render",
  "am-ui",
