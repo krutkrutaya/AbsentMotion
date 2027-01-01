@@ -351,6 +351,7 @@ fn draw_group(
     options: &SkiaRenderOptions,
     time_ms: i32,
     opacity: f32,
+    blend: Option<BlendMode>,
     depth: usize,
 ) {
     if depth >= 12 {
@@ -364,10 +365,15 @@ fn draw_group(
     };
     let inner_w = inner.width().max(1) as f32;
     let inner_h = inner.height().max(1) as f32;
-    let saved_layer = opacity < 0.999;
+    let saved_layer = opacity < 0.999 || blend.is_some();
     if saved_layer {
-        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
-        canvas.save_layer_alpha(None::<Rect>, alpha);
+        let mut layer_paint = Paint::default();
+        layer_paint.set_alpha_f(opacity.clamp(0.0, 1.0));
+        if let Some(blend) = blend {
+            layer_paint.set_blend_mode(blend);
+        }
+        let rec = skia_safe::canvas::SaveLayerRec::default().paint(&layer_paint);
+        canvas.save_layer(&rec);
     }
     canvas.save();
     canvas.translate((-inner_w * 0.5, -inner_h * 0.5));
@@ -436,12 +442,13 @@ fn draw_layer_content_core(
     blend: Option<BlendMode>,
     depth: usize,
 ) {
+    let blend = blend.or_else(|| layer.node.get("blending").and_then(blend_mode_from_name));
     if layer.kind() == "text" && options.draw_text {
         draw_text_layer(canvas, layer, opacity, blend, options);
         return;
     }
     if layer.kind() == "embedScene" {
-        draw_group(canvas, layer, options, time_ms, opacity, depth);
+        draw_group(canvas, layer, options, time_ms, opacity, blend, depth);
         return;
     }
     if layer.kind() == "drawing" {
@@ -449,7 +456,6 @@ fn draw_layer_content_core(
         return;
     }
 
-    let blend = blend.or_else(|| layer.node.get("blending").and_then(blend_mode_from_name));
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     paint.set_style(PaintStyle::Fill);

@@ -1211,4 +1211,59 @@ mod tests {
             "outside the painted stroke the layer should remain: {kept:?}"
         );
     }
+
+    #[test]
+    fn text_layer_honours_blending_attribute() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="BlendText" width="120" height="120" bgcolor="#ff808080" totalTime="1000" fps="30">
+  <text id="1" label="T" startTime="0" endTime="1000" fillType="color" size="60" align="center" blending="multiply">
+    <transform><location value="60,60,0" /></transform>
+    <fillColor value="#ff404040" />
+    <content>MMM</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 120, 120).unwrap();
+        // multiply of 0x80 background with 0x40 text = 0x40*0x80/255 = 0x20 (32)
+        let mut dark = 0usize;
+        for y in 0..120 {
+            for x in 0..120 {
+                let p = frame.pixel(x, y);
+                if p[0] < 60 {
+                    dark += 1;
+                }
+            }
+        }
+        assert!(
+            dark > 10,
+            "multiply-blended text should darken pixels: {dark}"
+        );
+    }
+
+    #[test]
+    fn group_layer_honours_blending_attribute() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="BlendGroup" width="100" height="100" bgcolor="#ff808080" totalTime="1000" fps="30">
+  <embedScene id="1" label="G" startTime="0" endTime="1000" blending="multiply">
+    <transform><location value="50,50,0" /></transform>
+    <scene title="" width="100" height="100" bgcolor="#00000000" totalTime="1000" fps="30">
+      <shape id="2" label="Inner" startTime="0" endTime="1000" fillType="color" s=".rect">
+        <transform><location value="50,50,0" /></transform>
+        <fillColor value="#ff808080" />
+        <property name="size" type="vec2" value="100,100" />
+      </shape>
+    </scene>
+  </embedScene>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let center = frame.pixel(50, 50);
+        assert!(
+            center[0] < 90,
+            "multiplied group over 0x80 bg should be ~0x40: {center:?}"
+        );
+        assert!(center[0] > 40, "expect mid-dark result, got {center:?}");
+    }
 }

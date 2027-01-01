@@ -1149,4 +1149,91 @@ mod tests {
         );
         assert_eq!(blend_values("#ff000000", "#ffffffff", 0.5), "#ff808080");
     }
+
+    #[test]
+    fn markers_can_be_added_listed_and_removed() {
+        let mut scene = Scene::new("Markers", 100, 100, 30, 1000, 0xff000000);
+        assert!(scene.markers().is_empty());
+        scene.add_marker(100, false);
+        scene.add_marker(500, true);
+        let markers = scene.markers();
+        assert_eq!(markers.len(), 2);
+        assert_eq!(markers[0]["time"], 100);
+        assert_eq!(markers[0]["beat"], false);
+        assert_eq!(markers[1]["time"], 500);
+        assert_eq!(markers[1]["beat"], true);
+        assert_eq!(scene.remove_marker(100), 1);
+        assert_eq!(scene.markers().len(), 1);
+        assert_eq!(scene.remove_marker(999), 0);
+    }
+
+    #[test]
+    fn reorders_layers_within_the_stack() {
+        let mut scene = Scene::new("Order", 100, 100, 30, 1000, 0xff000000);
+        let a = scene.add_shape("A", [10.0, 10.0], [50.0, 50.0, 0.0], 0xffff0000);
+        let b = scene.add_shape("B", [10.0, 10.0], [60.0, 60.0, 0.0], 0xff00ff00);
+        let c = scene.add_shape("C", [10.0, 10.0], [70.0, 70.0, 0.0], 0xff0000ff);
+        assert_eq!(
+            scene
+                .layers_at(0)
+                .iter()
+                .map(|l| l.id())
+                .collect::<Vec<_>>(),
+            vec![a, b, c]
+        );
+        assert!(scene.reorder_layer(c, -1));
+        assert_eq!(
+            scene
+                .layers_at(0)
+                .iter()
+                .map(|l| l.id())
+                .collect::<Vec<_>>(),
+            vec![a, c, b]
+        );
+        assert!(scene.reorder_layer(a, 1));
+        assert_eq!(
+            scene
+                .layers_at(0)
+                .iter()
+                .map(|l| l.id())
+                .collect::<Vec<_>>(),
+            vec![c, a, b]
+        );
+        assert!(!scene.reorder_layer(c, -1), "cannot move past the top");
+        assert!(!scene.reorder_layer(b, 1), "cannot move past the bottom");
+    }
+
+    #[test]
+    fn layer_keyframes_reports_transform_and_property_keys() {
+        let scene = Scene::parse(SAMPLE).unwrap();
+        let keys = scene.layer_keyframes(1, None).unwrap();
+        assert!(keys["location"].is_array(), "{keys}");
+        assert_eq!(keys["location"][0]["t"], 0.0);
+        assert_eq!(keys["location"][1]["v"], "300,100,0");
+        let only_location = scene.layer_keyframes(1, Some("location")).unwrap();
+        assert!(only_location["location"].is_array());
+        assert!(only_location.get("opacity").is_none());
+        assert!(scene.layer_keyframes(999, None).is_none());
+    }
+
+    #[test]
+    fn project_settings_update_layout_attrs() {
+        let mut scene = Scene::new("Old", 100, 100, 30, 1000, 0xff000000);
+        assert!(scene.set_project_settings(
+            Some("New"),
+            Some(640),
+            Some(480),
+            Some(60),
+            Some(2000),
+            Some("#ff112233")
+        ));
+        assert_eq!(scene.title(), "New");
+        assert_eq!(scene.width(), 640);
+        assert_eq!(scene.height(), 480);
+        assert_eq!(scene.fps(), 60);
+        assert_eq!(scene.total_time(), 2000);
+        assert_eq!(scene.bg_color(), 0xff112233);
+        assert_eq!(scene.node.get("exportWidth"), Some("640"));
+        assert_eq!(scene.node.get("exportHeight"), Some("480"));
+    }
 }
