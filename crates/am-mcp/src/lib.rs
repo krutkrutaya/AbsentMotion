@@ -760,6 +760,67 @@ impl McpServer {
                 frame.save_png(std::path::Path::new(&out))?;
                 Ok(json!({ "path": out, "width": width, "height": height, "backend": self.renderer.backend_name() }).to_string())
             }
+            "scene_timeline_sheet" => {
+                let id = required_str(args, "project")?;
+                let scene = self.store.load(id)?;
+                let count = args
+                    .get("frames")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(9)
+                    .clamp(1, 64) as u32;
+                let columns = args
+                    .get("columns")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(3)
+                    .clamp(1, 16) as u32;
+                let cell_w = args.get("width").and_then(Value::as_u64).unwrap_or(160) as u32;
+                let cell_h = args.get("height").and_then(Value::as_u64).unwrap_or(90) as u32;
+                let out = args
+                    .get("out")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("build/rust-sheet-{id}.png"));
+                let total = scene.total_time().max(1) as i64;
+                let rows = (count + columns - 1) / columns;
+                let sheet_w = columns * cell_w;
+                let sheet_h = rows * cell_h;
+                let mut sheet = am_render::FrameBuffer::new(sheet_w, sheet_h);
+                let mut times = Vec::new();
+                for i in 0..count {
+                    let t = if count <= 1 {
+                        0
+                    } else {
+                        (total * i as i64 / (count as i64 - 1)) as i32
+                    };
+                    times.push(t);
+                    let frame =
+                        self.renderer
+                            .render(&scene, t, cell_w, cell_h, Some(&self.base_dir))?;
+                    let col = i % columns;
+                    let row = i / columns;
+                    for y in 0..cell_h.min(frame.height) {
+                        for x in 0..cell_w.min(frame.width) {
+                            let px = frame.pixel(x, y);
+                            sheet.set_pixel(col * cell_w + x, row * cell_h + y, px);
+                        }
+                    }
+                }
+                let out_path = if Path::new(&out).is_absolute() {
+                    PathBuf::from(&out)
+                } else {
+                    self.base_dir.join(&out)
+                };
+                sheet.save_png(&out_path)?;
+                Ok(json!({
+                    "path": out_path.display().to_string(),
+                    "width": sheet_w,
+                    "height": sheet_h,
+                    "frames": count,
+                    "columns": columns,
+                    "times": times,
+                })
+                .to_string())
+            }
             _ => Err(format!("unknown tool: {name}")),
         }
     }
@@ -948,6 +1009,11 @@ fn tool_list() -> Value {
             "name": "render_frame",
             "description": "Render one frame with Skia/wgpu and save it as PNG.",
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "time_ms": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "out": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
+        },
+        {
+            "name": "scene_timeline_sheet",
+            "description": "Render a contact sheet (grid of frames across the timeline) as one PNG.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "frames": { "type": "integer" }, "columns": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "out": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
         }
     ])
 }
@@ -1289,5 +1355,28 @@ mod tests {
         assert!(text.contains("com.alightcreative.motion"), "{text}");
         assert!(text.contains("amplatform=\"android\""), "{text}");
         assert!(text.contains("amver=\"1028425\""), "{text}");
+    }
+
+    #[test]
+    fn timeline_sheet_writes_a_contact_sheet_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let server = server(dir.path(), base);
+        let created = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "create_project", "arguments": { "id": "sheet", "title": "Sheet", "width": 80, "height": 60, "totalTime": 1000 } } }))
+            .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let out = dir.path().join("sheet.png");
+        let sheet = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "scene_timeline_sheet", "arguments": { "project": "sheet", "frames": 4, "columns": 2, "width": 40, "height": 30, "out": out.to_string_lossy() } } }))
+            .unwrap();
+        assert_eq!(sheet["result"]["isError"], false, "{sheet}");
+        assert!(out.is_file());
+        let value: Value =
+            serde_json::from_str(sheet["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(value["width"], 80);
+        assert_eq!(value["height"], 60);
+        assert_eq!(value["frames"], 4);
+        assert_eq!(value["times"].as_array().unwrap().len(), 4);
     }
 }
