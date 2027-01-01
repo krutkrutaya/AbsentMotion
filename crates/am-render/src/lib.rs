@@ -1,9 +1,12 @@
 use am_core::Scene;
 use std::path::Path;
 
+pub mod export;
 pub mod skia_renderer;
+pub mod video;
 pub mod wgpu_renderer;
 
+pub use export::{export_frames, ExportFormat, ExportResult, ExportSettings, FrameSource};
 pub use skia_renderer::{render_scene_skia, render_scene_skia_with_base, SkiaRenderOptions};
 pub use wgpu_renderer::{effect_passes_from_scene, EffectPass, ShaderParams, WgpuCanvas};
 
@@ -44,6 +47,22 @@ impl FrameBuffer {
         self.rgba[idx..idx + 4].copy_from_slice(&value);
     }
 
+    pub fn to_png_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .map_err(|e| format!("png header: {e}"))?;
+            writer
+                .write_image_data(&self.rgba)
+                .map_err(|e| format!("png data: {e}"))?;
+        }
+        Ok(bytes)
+    }
+
     pub fn save_png(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -51,18 +70,8 @@ impl FrameBuffer {
                     .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
             }
         }
-        let file = std::fs::File::create(path)
-            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder
-            .write_header()
-            .map_err(|e| format!("png header: {e}"))?;
-        writer
-            .write_image_data(&self.rgba)
-            .map_err(|e| format!("png data: {e}"))?;
-        Ok(())
+        std::fs::write(path, self.to_png_bytes()?)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))
     }
 }
 

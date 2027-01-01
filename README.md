@@ -50,14 +50,16 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 - Scene XML parse/write round-trip, keyframe sampling (`cubicBezier`, bounce/elastic/step/cyclic/random easing, hold, reverse), colours, layer transforms/opacity, bookmarks/media metadata.
 - Effects catalog loader for the 272 shared effect JSON definitions.
 - Project store (XML files, atomic save) and persisted settings (`Auto` memory profile default).
-- Skia rasteriser: colour shapes (rect/roundrect/circle/triangle), images with `fill`/`fit`/`stretch`, text layers, blur effects via mask filter, scene-order layer compositing.
+- Skia rasteriser: colour shapes (rect/roundrect/circle/triangle), images with `fill`/`fit`/`stretch`, video frames via ffmpeg (`fillVideo`), text layers, blur effects via mask filter, scene-order layer compositing, parent chains, groups and masks.
+- Audio backend: pure-Rust WAV reader/writer/converter, scene audio mixing (`mix_scene_audio`), ffmpeg decode fallback for m4a/mp3/ogg.
+- Export pipeline: PNG still, animated GIF (`gif` crate), MP4 via ffmpeg stdin piping (PNG/GIF/MP4 tested in CI/host tests).
 - wgpu canvas: per-effect WGSL pipelines on offscreen ping-pong textures (separable box blur, glow/bloom, brightness/contrast/saturation/vignette grade); parameters come from active layers' `<effect>` nodes via `effect_passes_from_scene`; fullscreen-triangle shaders + readback.
 - Slint editor: project title, layers list, effects list (scrollable), preview image, timeline slider, playback timer, new/open/save/export PNG.
-- MCP backend: `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer`, `delete_layer`, `add_effect`, `set_effect`, `list_effects`, `render_frame`.
+- MCP backend (18 tools): `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer_visible`, `set_layer`, `get_layer`, `duplicate_layer`, `delete_layer`, `add_effect`, `set_effect`, `remove_effect`, `list_effects`, `describe_effect`, `add_marker`, `render_frame`, `export_video` (PNG/GIF/MP4).
 
 Known to be unfinished / next:
 
 - More native effects on the wgpu canvas (chromatic/pixelate/hue/invert/etc. WGSL passes; per-layer offscreen application).
-- Video decode/playback, audio, drawing/text animation, more native effect shaders.
-- Import/export beyond PNG stills (MP4/GIF pipeline), full project format.
+- Real-time video playback in the editor, full drawing/text animation, more native effect WGSL passes, remaining Kotlin MCP tools (`set_keyframe`, `delete_keyframes`, `split_layer`, `undo`).
+- Full Alight Motion project import/export format and remaining MCP parity tools.
 - More MCP tools matching the Kotlin server.

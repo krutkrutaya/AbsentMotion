@@ -1,8 +1,26 @@
-use am_core::{parse_color, EffectCatalog, ProjectStore, Scene};
-use am_render::HybridRenderer;
+use am_core::{parse_color, EffectCatalog, Layer, ProjectStore, Scene};
+use am_render::{export_frames, ExportFormat, ExportSettings, FrameSource, HybridRenderer};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+struct McpFrameSource<'a> {
+    renderer: &'a HybridRenderer,
+    scene: &'a Scene,
+    base_dir: &'a Path,
+}
+
+impl FrameSource for McpFrameSource<'_> {
+    fn render(
+        &mut self,
+        time_ms: i32,
+        width: u32,
+        height: u32,
+    ) -> Result<am_render::FrameBuffer, String> {
+        self.renderer
+            .render(self.scene, time_ms, width, height, Some(self.base_dir))
+    }
+}
 
 pub struct McpServer {
     store: ProjectStore,
@@ -265,6 +283,192 @@ impl McpServer {
                 self.store.save(id, &scene)?;
                 Ok(json!({ "layer": layer, "effect": effect, "property": property, "value": text }).to_string())
             }
+            "set_layer_visible" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let mut scene = self.store.load(id)?;
+                let Some(node) = scene.layer_node(layer_id).cloned() else {
+                    return Err(format!("layer {layer_id} not found"));
+                };
+                let current_hidden = node.get("hidden") == Some("true");
+                let visible = args
+                    .get("visible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(current_hidden);
+                if !scene.set_layer_hidden(layer_id, !visible) {
+                    return Err(format!("layer {layer_id} not found"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer_id, "visible": visible }).to_string())
+            }
+            "get_layer" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let scene = self.store.load(id)?;
+                let node = scene
+                    .layer_node(layer_id)
+                    .ok_or_else(|| format!("layer {layer_id} not found"))?
+                    .clone();
+                let layer = Layer::new(&node, 0, scene.fps() as i64);
+                let effects: Vec<Value> = layer
+                    .effects()
+                    .iter()
+                    .map(|effect| {
+                        let props: Vec<Value> = effect
+                            .children_named("property")
+                            .map(|p| json!({ "name": p.get("name"), "value": layer.effect_prop_text(effect, p.get("name").unwrap_or("")) }))
+                            .collect();
+                        json!({ "id": effect.get("id"), "hidden": effect.get("hidden") == Some("true"), "properties": props })
+                    })
+                    .collect();
+                let summary = json!({
+                    "id": layer.id(),
+                    "kind": layer.kind(),
+                    "label": layer.label(),
+                    "startTime": layer.start_time(),
+                    "endTime": layer.end_time(),
+                    "hidden": layer.hidden(),
+                    "location": layer.location(),
+                    "pivot": layer.pivot(),
+                    "scale": layer.scale(),
+                    "rotation": layer.rotation(),
+                    "opacity": layer.opacity(),
+                    "size": layer.size(),
+                    "fillType": layer.fill_type(),
+                    "fillColor": am_core::format_color(layer.fill_color()),
+                    "effects": effects,
+                });
+                serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
+            }
+            "duplicate_layer" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let mut scene = self.store.load(id)?;
+                let new_id = scene
+                    .duplicate_layer(layer_id)
+                    .ok_or_else(|| format!("layer {layer_id} not found"))?;
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": new_id, "source": layer_id }).to_string())
+            }
+            "remove_effect" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let effect = required_str(args, "effect")?;
+                let mut scene = self.store.load(id)?;
+                if !scene.remove_effect(layer_id, effect) {
+                    return Err(format!("effect {effect} not found on layer {layer_id}"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer_id, "removed": effect }).to_string())
+            }
+            "describe_effect" => {
+                let effect_id = required_str(args, "effect")?;
+                let Some(catalog) = &self.catalog else {
+                    return Err("effects catalog is not available".to_string());
+                };
+                let effect = catalog
+                    .find(effect_id)
+                    .ok_or_else(|| format!("effect {effect_id} not found"))?;
+                let summary = json!({
+                    "id": effect.id,
+                    "name": effect.name,
+                    "category": effect.category,
+                    "native": effect.native,
+                    "description": effect.description,
+                    "params": effect.params.iter().map(|p| json!({
+                        "id": p.id, "label": p.label, "type": p.kind, "default": p.default,
+                        "min": p.min, "max": p.max, "options": p.options
+                    })).collect::<Vec<_>>(),
+                });
+                serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
+            }
+            "add_marker" => {
+                let id = required_str(args, "project")?;
+                let time = args.get("time").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let beat = args.get("beat").and_then(Value::as_bool).unwrap_or(false);
+                let mut scene = self.store.load(id)?;
+                scene.add_marker(time, beat);
+                self.store.save(id, &scene)?;
+                Ok(json!({ "time": time, "beat": beat }).to_string())
+            }
+            "export_video" => {
+                let id = required_str(args, "project")?;
+                let scene = self.store.load(id)?;
+                let format_text = args.get("format").and_then(Value::as_str).unwrap_or("mp4");
+                let format = ExportFormat::parse(format_text)
+                    .ok_or_else(|| format!("unknown export format: {format_text}"))?;
+                let width = args
+                    .get("width")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(scene.width() as u64) as u32;
+                let height = args
+                    .get("height")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(scene.height() as u64) as u32;
+                let fps = args
+                    .get("fps")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(scene.fps() as u64)
+                    .max(1) as u32;
+                let start_ms = args
+                    .get("start_ms")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0) as i32;
+                let end_ms = args
+                    .get("end_ms")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(scene.total_time() as i64) as i32;
+                let ext = match format {
+                    ExportFormat::Png => "png",
+                    ExportFormat::Gif => "gif",
+                    ExportFormat::Mp4 => "mp4",
+                };
+                let out = args
+                    .get("out")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("build/rust-export-{id}.{ext}"));
+                let out_path = if Path::new(&out).is_absolute() {
+                    PathBuf::from(&out)
+                } else {
+                    self.base_dir.join(&out)
+                };
+                let settings = ExportSettings {
+                    format,
+                    width,
+                    height,
+                    fps,
+                    start_ms,
+                    end_ms,
+                };
+                let mut source = McpFrameSource {
+                    renderer: &self.renderer,
+                    scene: &scene,
+                    base_dir: &self.base_dir,
+                };
+                let result = export_frames(&mut source, &settings, &out_path)?;
+                Ok(json!({
+                    "path": result.path,
+                    "frames": result.frames,
+                    "width": result.width,
+                    "height": result.height,
+                    "backend": self.renderer.backend_name(),
+                })
+                .to_string())
+            }
             "list_effects" => {
                 let Some(catalog) = &self.catalog else {
                     return Err("effects catalog is not available".to_string());
@@ -385,6 +589,41 @@ fn tool_list() -> Value {
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "effect": { "type": "string" }, "property": { "type": "string" }, "value": {} }, "required": ["project", "layer", "effect", "property", "value"], "additionalProperties": false }
         },
         {
+            "name": "set_layer_visible",
+            "description": "Show or hide a layer. Without visible, the current state is flipped.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "visible": { "type": "boolean" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "get_layer",
+            "description": "Show a layer's transform, size, fill and effects.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "duplicate_layer",
+            "description": "Copy a layer and place the copy above it.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "remove_effect",
+            "description": "Take an effect off a layer.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "effect": { "type": "string" } }, "required": ["project", "layer", "effect"], "additionalProperties": false }
+        },
+        {
+            "name": "describe_effect",
+            "description": "Show an effect's settings with their ranges and default values.",
+            "inputSchema": { "type": "object", "properties": { "effect": { "type": "string" } }, "required": ["effect"], "additionalProperties": false }
+        },
+        {
+            "name": "add_marker",
+            "description": "Add a marker to the timeline.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "time": { "type": "integer" }, "beat": { "type": "boolean" } }, "required": ["project", "time"], "additionalProperties": false }
+        },
+        {
+            "name": "export_video",
+            "description": "Export the project as PNG, GIF or MP4 (MP4 uses ffmpeg) and return the path.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "format": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "fps": { "type": "integer" }, "start_ms": { "type": "integer" }, "end_ms": { "type": "integer" }, "out": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
+        },
+        {
             "name": "list_effects",
             "description": "Search the shared effects catalog.",
             "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } }, "additionalProperties": false }
@@ -477,5 +716,53 @@ mod tests {
             .unwrap()
             .layer_node(1001)
             .is_none());
+
+        let added = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": { "name": "add_shape", "arguments": { "project": "demo", "label": "Extra", "width": 20, "height": 20, "color": "#ff00ff00" } } }))
+            .unwrap();
+        assert_eq!(added["result"]["isError"], false, "{added}");
+        let added_value: Value =
+            serde_json::from_str(added["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let layer_id = added_value["layer"].as_i64().unwrap();
+        let layer = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": { "name": "get_layer", "arguments": { "project": "demo", "layer": layer_id } } }))
+            .unwrap();
+        let layer_text = layer["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(layer_text.contains("\"label\": \"Extra\""), "{layer_text}");
+        let duplicated = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": { "name": "duplicate_layer", "arguments": { "project": "demo", "layer": layer_id } } }))
+            .unwrap();
+        assert_eq!(duplicated["result"]["isError"], false, "{duplicated}");
+        let hidden = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": { "name": "set_layer_visible", "arguments": { "project": "demo", "layer": layer_id } } }))
+            .unwrap();
+        let hidden_value: Value =
+            serde_json::from_str(hidden["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(hidden_value["visible"], json!(false), "{hidden}");
+        let effect = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": { "name": "add_effect", "arguments": { "project": "demo", "layer": layer_id, "effect": "blur" } } }))
+            .unwrap();
+        assert_eq!(effect["result"]["isError"], false, "{effect}");
+        let removed = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": { "name": "remove_effect", "arguments": { "project": "demo", "layer": layer_id, "effect": "blur" } } }))
+            .unwrap();
+        assert_eq!(removed["result"]["isError"], false, "{removed}");
+        let described = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": { "name": "describe_effect", "arguments": { "effect": "blur" } } }))
+            .unwrap();
+        assert!(described["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("strength"));
+        let marker = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": { "name": "add_marker", "arguments": { "project": "demo", "time": 250, "beat": true } } }))
+            .unwrap();
+        assert_eq!(marker["result"]["isError"], false, "{marker}");
+        let gif_out = dir.path().join("export.gif");
+        let exported = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": { "name": "export_video", "arguments": { "project": "demo", "format": "gif", "width": 16, "height": 16, "fps": 10, "start_ms": 0, "end_ms": 200, "out": gif_out.to_string_lossy() } } }))
+            .unwrap();
+        assert_eq!(exported["result"]["isError"], false, "{exported}");
+        assert!(gif_out.is_file());
     }
 }

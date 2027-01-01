@@ -97,6 +97,7 @@ version = "0.1.0"
 dependencies = [
  "am-core",
  "bytemuck",
+ "gif",
  "png 0.17.16",
  "pollster",
  "skia-safe",

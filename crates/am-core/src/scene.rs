@@ -701,6 +701,39 @@ impl Scene {
         true
     }
 
+    pub fn remove_effect(&mut self, layer_id: i64, effect_id: &str) -> bool {
+        let Some(node) = self.layer_node_mut(layer_id) else {
+            return false;
+        };
+        let before = node.children.len();
+        node.children
+            .retain(|c| !(c.name == "effect" && c.get("id") == Some(effect_id)));
+        node.children.len() != before
+    }
+
+    pub fn duplicate_layer(&mut self, id: i64) -> Option<i64> {
+        let index = self.node.children.iter().position(|c| {
+            LAYER_TAGS.contains(&c.name.as_str())
+                && c.get("id").and_then(|v| v.parse::<i64>().ok()) == Some(id)
+        })?;
+        let new_id = self.next_id();
+        let mut clone = self.node.children[index].clone();
+        clone = clone.with("id", Some(&new_id.to_string()));
+        self.node.children.insert(index + 1, clone);
+        Some(new_id)
+    }
+
+    pub fn add_marker(&mut self, time_ms: i32, beat: bool) -> bool {
+        let mut attrs = vec![("t".to_string(), time_ms.max(0).to_string())];
+        if beat {
+            attrs.push(("beat".to_string(), "1".to_string()));
+        }
+        self.node
+            .children
+            .push(XmlNode::new("bookmark").with_attrs(attrs));
+        true
+    }
+
     pub fn summary(&self) -> Value {
         let layers: Vec<Value> = self
             .layers_at(0)

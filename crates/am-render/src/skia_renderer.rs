@@ -397,34 +397,40 @@ fn draw_layer_content(
     let rect = Rect::from_xywh(-w * 0.5, -h * 0.5, w, h);
     let shape = layer.shape();
     if layer.fill_type() == "media" {
-        if let Some(rel) = layer.fill_image() {
-            if let Some(image) = load_image(rel, options.base_dir.as_deref()) {
-                let iw = image.width() as f32;
-                let ih = image.height() as f32;
-                let src = Rect::from_xywh(0.0, 0.0, iw, ih);
-                let dst = match layer.media_fill_mode() {
-                    "fit" => fit_rect(rect, iw, ih),
-                    "stretch" => rect,
-                    _ => fill_rect(rect, iw, ih),
-                };
-                canvas.save();
-                clip_shape(canvas, shape, rect);
-                let (a, r, g, b) = am_core::color::argb_channels(layer.fill_color());
-                let alpha = ((opacity * (a as f32 / 255.0)) * 255.0)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
-                paint.set_color(Color::from_argb(alpha, r, g, b));
-                let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
-                canvas.draw_image_rect_with_sampling_options(
-                    &image,
-                    Some((&src, SrcRectConstraint::Fast)),
-                    dst,
-                    sampling,
-                    &paint,
-                );
-                canvas.restore();
-                return;
-            }
+        let image = if let Some(rel) = layer.node.get("fillVideo") {
+            load_video_image(rel, options.base_dir.as_deref(), time_ms)
+        } else {
+            layer
+                .node
+                .get("fillImage")
+                .and_then(|rel| load_image(rel, options.base_dir.as_deref()))
+        };
+        if let Some(image) = image {
+            let iw = image.width() as f32;
+            let ih = image.height() as f32;
+            let src = Rect::from_xywh(0.0, 0.0, iw, ih);
+            let dst = match layer.media_fill_mode() {
+                "fit" => fit_rect(rect, iw, ih),
+                "stretch" => rect,
+                _ => fill_rect(rect, iw, ih),
+            };
+            canvas.save();
+            clip_shape(canvas, shape, rect);
+            let (a, r, g, b) = am_core::color::argb_channels(layer.fill_color());
+            let alpha = ((opacity * (a as f32 / 255.0)) * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            paint.set_color(Color::from_argb(alpha, r, g, b));
+            let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
+            canvas.draw_image_rect_with_sampling_options(
+                &image,
+                Some((&src, SrcRectConstraint::Fast)),
+                dst,
+                sampling,
+                &paint,
+            );
+            canvas.restore();
+            return;
         }
     }
 
@@ -504,13 +510,25 @@ fn fill_rect(bounds: Rect, iw: f32, ih: f32) -> Rect {
     )
 }
 
+fn resolve_media_path(rel: &str, base_dir: Option<&Path>) -> std::path::PathBuf {
+    let path = std::path::PathBuf::from(rel);
+    match base_dir {
+        Some(base) if !path.is_absolute() => base.join(path),
+        _ => path,
+    }
+}
+
 fn load_image(rel: &str, base_dir: Option<&Path>) -> Option<Image> {
-    let path = match base_dir {
-        Some(base) if !Path::new(rel).is_absolute() => base.join(rel),
-        _ => std::path::PathBuf::from(rel),
-    };
+    let path = resolve_media_path(rel, base_dir);
     let bytes = std::fs::read(path).ok()?;
     Image::from_encoded(Data::new_copy(&bytes))
+}
+
+fn load_video_image(rel: &str, base_dir: Option<&Path>, time_ms: i32) -> Option<Image> {
+    let path = resolve_media_path(rel, base_dir);
+    let frame = crate::video::extract_video_frame(&path, time_ms).ok()?;
+    let png = frame.to_png_bytes().ok()?;
+    Image::from_encoded(Data::new_copy(&png))
 }
 
 fn draw_text_layer(

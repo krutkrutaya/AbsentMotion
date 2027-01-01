@@ -1,6 +1,8 @@
 use am_core::{EffectCatalog, ProjectStore, Scene, XmlNode};
 use am_mcp::McpServer;
-use am_render::{FrameBuffer, HybridRenderer};
+use am_render::{
+    export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
+};
 use am_ui::{
     AppWindow, ComponentHandle, Image, LayerItem, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel,
 };
@@ -457,10 +459,101 @@ fn run_headless(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+struct SceneFrameSource<'a> {
+    renderer: &'a HybridRenderer,
+    scene: &'a Scene,
+    base_dir: &'a Path,
+}
+
+impl FrameSource for SceneFrameSource<'_> {
+    fn render(&mut self, time_ms: i32, width: u32, height: u32) -> Result<FrameBuffer, String> {
+        self.renderer
+            .render(self.scene, time_ms, width, height, Some(self.base_dir))
+    }
+}
+
+fn run_export(args: &[String]) -> Result<(), String> {
+    let base = find_base_dir();
+    let scene = match arg_value(args, "--scene") {
+        Some(path) => {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+            Scene::parse(&text)?
+        }
+        None => {
+            let store = ProjectStore::new(base.join("build/rust-projects"));
+            match store.list().into_iter().next() {
+                Some(info) => store.load(&info.id).unwrap_or_else(|_| demo_scene()),
+                None => demo_scene(),
+            }
+        }
+    };
+    let format_text = arg_value(args, "--format")
+        .or_else(|| {
+            args.iter()
+                .find_map(|a| a.strip_prefix("--export=").map(str::to_string))
+        })
+        .or_else(|| arg_value(args, "--export").filter(|v| !v.starts_with("--")))
+        .unwrap_or_else(|| "mp4".to_string());
+    let format = ExportFormat::parse(&format_text)
+        .ok_or_else(|| format!("unknown export format: {format_text}"))?;
+    let width = arg_value(args, "--width")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(scene.width());
+    let height = arg_value(args, "--height")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(scene.height());
+    let fps = arg_value(args, "--fps")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(scene.fps());
+    let start_ms = arg_value(args, "--start")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let end_ms = arg_value(args, "--end")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(scene.total_time() as i32);
+    let default_out = match format {
+        ExportFormat::Png => "build/rust-export.png",
+        ExportFormat::Gif => "build/rust-export.gif",
+        ExportFormat::Mp4 => "build/rust-export.mp4",
+    };
+    let out = arg_value(args, "--out").unwrap_or_else(|| default_out.to_string());
+    let out_path = if Path::new(&out).is_absolute() {
+        PathBuf::from(&out)
+    } else {
+        base.join(&out)
+    };
+    let renderer = HybridRenderer::new(!args.iter().any(|a| a == "--no-gpu"));
+    let settings = ExportSettings {
+        format,
+        width,
+        height,
+        fps,
+        start_ms,
+        end_ms,
+    };
+    let mut source = SceneFrameSource {
+        renderer: &renderer,
+        scene: &scene,
+        base_dir: Path::new(&base),
+    };
+    let result = export_frames(&mut source, &settings, &out_path)?;
+    println!(
+        "exported '{}' ({} frames, {}x{}) with {} -> {}",
+        scene.title(),
+        result.frames,
+        result.width,
+        result.height,
+        renderer.backend_name(),
+        result.path
+    );
+    Ok(())
+}
+
 fn run_mcp() -> Result<(), String> {
     let base = find_base_dir();
     let store = ProjectStore::new(base.join("build/rust-projects"));
-    let catalog = EffectCatalog::load_dir(&base.join("shared/assets/effects")).ok();
+    let catalog = EffectCatalog::load_dir(&base.join("assets/effects")).ok();
     let server = McpServer::new(store, base, catalog);
     server.run_stdio()
 }
@@ -470,6 +563,7 @@ fn print_help() {
     println!("  am-app                      start the Slint + Skia + wgpu editor");
     println!("  am-app --mcp                run the MCP backend over stdio");
     println!("  am-app --headless [--scene file.xml] [--time ms] [--width n] [--height n] [--out file.png] [--no-gpu]");
+    println!("  am-app --export <png|gif|mp4> [--scene file.xml] [--out path] [--width n] [--height n] [--fps n] [--start ms] [--end ms] [--no-gpu]");
 }
 
 fn main() {
@@ -482,6 +576,11 @@ fn main() {
         run_mcp()
     } else if args.iter().any(|a| a == "--headless") {
         run_headless(&args)
+    } else if args
+        .iter()
+        .any(|a| a == "--export" || a.starts_with("--export="))
+    {
+        run_export(&args)
     } else {
         run_gui()
     };
