@@ -375,6 +375,10 @@ fn draw_layer_content(
         draw_group(canvas, layer, options, time_ms, opacity, depth);
         return;
     }
+    if layer.kind() == "drawing" {
+        draw_drawing_layer(canvas, layer, opacity, blend);
+        return;
+    }
 
     let blend = blend.or_else(|| layer.node.get("blending").and_then(blend_mode_from_name));
     let mut paint = Paint::default();
@@ -444,6 +448,122 @@ fn draw_layer_content(
         }
     }
     draw_shape_stroke(canvas, layer, &path, opacity, blend);
+}
+
+fn parse_stroke_points(raw: &str) -> Vec<(f32, f32, f32)> {
+    raw.split(';')
+        .filter_map(|part| {
+            let v: Vec<f32> = part
+                .split(',')
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect();
+            match v.len() {
+                0 => None,
+                1 => Some((v[0], 0.0, 1.0)),
+                2 => Some((v[0], v[1], 1.0)),
+                _ => Some((v[0], v[1], v[2])),
+            }
+        })
+        .collect()
+}
+
+fn draw_drawing_layer(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    opacity: f32,
+    blend: Option<BlendMode>,
+) {
+    let strokes: Vec<&am_core::XmlNode> = layer.node.children_named("stroke").collect();
+    if strokes.is_empty() {
+        return;
+    }
+    let has_eraser = strokes.iter().any(|s| s.get("type") == Some("eraser"));
+    let use_layer = has_eraser || opacity < 0.999;
+    if use_layer {
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        canvas.save_layer_alpha(None::<Rect>, alpha);
+    }
+    for stroke in strokes {
+        let Some(points) = stroke.get("points").map(parse_stroke_points) else {
+            continue;
+        };
+        if points.is_empty() {
+            continue;
+        }
+        let color = stroke
+            .get("color")
+            .and_then(parse_hex_color)
+            .unwrap_or(0xFF00_00FF);
+        let width = stroke
+            .get("width")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(5.0)
+            .max(0.5);
+        let kind = stroke.get("type").unwrap_or("pen");
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        if let Some(blend) = blend {
+            paint.set_blend_mode(blend);
+        }
+        let stroke_opacity = if use_layer { 1.0 } else { opacity };
+        if kind == "eraser" {
+            paint.set_blend_mode(BlendMode::Clear);
+            paint.set_color(Color::from_argb(255, 0, 0, 0));
+        } else {
+            paint.set_color(tinted(color, stroke_opacity));
+        }
+        let hardness = stroke
+            .get("hardness")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        if hardness < 1.0 && kind != "eraser" {
+            let sigma = (1.0 - hardness) * width * 0.5;
+            if sigma > 0.1 {
+                if let Some(filter) =
+                    skia_safe::MaskFilter::blur(skia_safe::BlurStyle::Normal, sigma, None)
+                {
+                    paint.set_mask_filter(filter);
+                }
+            }
+        }
+        if kind == "fill" {
+            let mut builder = skia_safe::PathBuilder::new();
+            builder.move_to((points[0].0, points[0].1));
+            for p in &points[1..] {
+                builder.line_to((p.0, p.1));
+            }
+            builder.close();
+            let path = builder.detach();
+            paint.set_style(PaintStyle::Fill);
+            canvas.draw_path(&path, &paint);
+            continue;
+        }
+        paint.set_style(PaintStyle::Stroke);
+        paint.set_stroke_cap(skia_safe::PaintCap::Round);
+        paint.set_stroke_join(skia_safe::PaintJoin::Round);
+        if points.len() == 1 {
+            let p = points[0];
+            let radius = width * 0.5 * if kind == "brush" { p.2.max(0.05) } else { 1.0 };
+            paint.set_style(PaintStyle::Fill);
+            canvas.draw_circle((p.0, p.1), radius, &paint);
+            continue;
+        }
+        for pair in points.windows(2) {
+            let a = pair[0];
+            let b = pair[1];
+            let pressure = if kind == "brush" {
+                ((a.2 + b.2) * 0.5).clamp(0.05, 4.0)
+            } else {
+                1.0
+            };
+            paint.set_stroke_width(width * pressure);
+            canvas.draw_line((a.0, a.1), (b.0, b.1), &paint);
+        }
+    }
+    if use_layer {
+        canvas.restore();
+    }
 }
 
 fn blend_mode_from_name(name: &str) -> Option<BlendMode> {

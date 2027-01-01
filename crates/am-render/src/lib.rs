@@ -865,4 +865,49 @@ mod tests {
             "knot animation should change pixels: {changed}"
         );
     }
+
+    #[test]
+    fn drawing_layer_renders_pen_strokes() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Draw" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <drawing id="1" label="Ink" startTime="0" endTime="1000">
+    <transform><location value="50,50,0" /></transform>
+    <stroke color="#ffff0000" width="10" type="pen" points="-40,0,1;40,0,1" />
+  </drawing>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let on_line = frame.pixel(50, 50);
+        assert!(
+            on_line[0] > 180 && on_line[1] < 60,
+            "pen stroke pixel should be red: {on_line:?}"
+        );
+        let off_line = frame.pixel(50, 10);
+        assert!(
+            off_line[0] < 40 && off_line[1] < 40,
+            "off stroke should stay black: {off_line:?}"
+        );
+    }
+
+    #[test]
+    fn drawing_layer_fill_and_eraser_work() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Draw2" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <drawing id="1" label="Ink" startTime="0" endTime="1000">
+    <stroke color="#ff00ff00" width="4" type="fill" points="20,20;80,20;80,80;20,80" />
+    <stroke color="#00000000" width="20" type="eraser" points="50,20;50,80" />
+  </drawing>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let corner = frame.pixel(28, 28);
+        assert!(
+            corner[1] > 150,
+            "filled area corner should be green: {corner:?}"
+        );
+        let erased = frame.pixel(50, 50);
+        assert!(erased[1] < 40, "eraser should clear the fill: {erased:?}");
+    }
 }
