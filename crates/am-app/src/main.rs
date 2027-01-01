@@ -216,6 +216,95 @@ impl AppState {
             Err(e) => self.status = format!("export failed: {e}"),
         }
     }
+    fn add_shape(&mut self) {
+        let id = self.scene.next_id();
+        let x = self.scene.width() as f32 * 0.5 + ((id % 5) as f32 - 2.0) * 40.0;
+        let y = self.scene.height() as f32 * 0.5 + ((id % 3) as f32 - 1.0) * 40.0;
+        let new_id = self.scene.add_shape(
+            &format!("Shape {id}"),
+            [200.0, 160.0],
+            [x, y, 0.0],
+            0xff4e8cff,
+        );
+        self.selected_layer = Some(new_id);
+        self.status = format!("added shape {new_id}");
+    }
+
+    fn toggle_selected_layer_visible(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let hidden = self
+            .scene
+            .layer_node(layer_id)
+            .map(|n| n.get("hidden") == Some("true"))
+            .unwrap_or(false);
+        if self.scene.set_layer_hidden(layer_id, !hidden) {
+            self.status = format!(
+                "layer {layer_id} {}",
+                if hidden { "shown" } else { "hidden" }
+            );
+        }
+    }
+
+    fn duplicate_selected_layer(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        if let Some(new_id) = self.scene.duplicate_layer(layer_id) {
+            self.selected_layer = Some(new_id);
+            self.status = format!("duplicated {layer_id} -> {new_id}");
+        }
+    }
+
+    fn delete_selected_layer(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        if self.scene.remove_layer(layer_id) {
+            self.selected_layer = None;
+            self.status = format!("deleted layer {layer_id}");
+        }
+    }
+
+    fn export_animation(&mut self, format: ExportFormat) {
+        let width = self.scene.width().clamp(16, 1280);
+        let height = self.scene.height().clamp(16, 1280);
+        let ext = match format {
+            ExportFormat::Png => "png",
+            ExportFormat::Gif => "gif",
+            ExportFormat::Mp4 => "mp4",
+            ExportFormat::Wav => "wav",
+        };
+        let path = self
+            .base_dir
+            .join(format!("build/rust-export-{}.{}", self.project_id, ext));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let settings = ExportSettings {
+            format,
+            width,
+            height,
+            fps: self.scene.fps().max(1).min(30),
+            start_ms: 0,
+            end_ms: self.scene.total_time().max(1) as i32,
+        };
+        let mut source = SceneFrameSource {
+            renderer: &self.renderer,
+            scene: &self.scene,
+            base_dir: &self.base_dir,
+        };
+        match export_frames(&mut source, &settings, &path) {
+            Ok(result) => {
+                self.status = format!("exported {} frames -> {}", result.frames, result.path)
+            }
+            Err(e) => self.status = format!("export failed: {e}"),
+        }
+    }
 }
 
 fn demo_scene() -> Scene {
@@ -236,6 +325,7 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
             title: layer.label().into(),
             kind: layer.kind().to_string().into(),
             selected: state.selected_layer == Some(layer.id()),
+            hidden: layer.hidden(),
         })
         .collect();
     window.set_layer_items(ModelRc::new(VecModel::from(layers)));
@@ -355,6 +445,55 @@ fn run_gui() -> Result<(), String> {
         let weak = weak.clone();
         window.on_export_png(move || {
             state.borrow_mut().export_png();
+            refresh(&weak, &state);
+        });
+    }
+
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_add_shape(move || {
+            state.borrow_mut().add_shape();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_toggle_layer_visible(move || {
+            state.borrow_mut().toggle_selected_layer_visible();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_duplicate_layer(move || {
+            state.borrow_mut().duplicate_selected_layer();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_delete_layer(move || {
+            state.borrow_mut().delete_selected_layer();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_export_gif(move || {
+            state.borrow_mut().export_animation(ExportFormat::Gif);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_export_mp4(move || {
+            state.borrow_mut().export_animation(ExportFormat::Mp4);
             refresh(&weak, &state);
         });
     }

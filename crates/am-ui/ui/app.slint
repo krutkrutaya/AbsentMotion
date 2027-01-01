@@ -5,6 +5,7 @@ export struct LayerItem {
     title: string,
     kind: string,
     selected: bool,
+    hidden: bool,
 }
 
 export component AppWindow inherits Window {
@@ -32,6 +33,12 @@ export component AppWindow inherits Window {
     callback layer-picked(string);
     callback effect-picked(string);
     callback export-png();
+    callback add-shape();
+    callback toggle-layer-visible();
+    callback duplicate-layer();
+    callback delete-layer();
+    callback export-gif();
+    callback export-mp4();
 
     VerticalLayout {
         padding: 8px;
@@ -51,7 +58,9 @@ export component AppWindow inherits Window {
             Button { text: "Open"; clicked => { root.open-project(); } }
             Button { text: "Save"; clicked => { root.save-project(); } }
             Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
-            Button { text: "Export PNG"; clicked => { root.export-png(); } }
+            Button { text: "PNG"; clicked => { root.export-png(); } }
+            Button { text: "GIF"; clicked => { root.export-gif(); } }
+            Button { text: "MP4"; clicked => { root.export-mp4(); } }
             Text {
                 text: root.status-text;
                 color: #8a93a8;
@@ -71,6 +80,16 @@ export component AppWindow inherits Window {
                     padding: 6px;
                     spacing: 4px;
                     Text { text: "Layers"; color: #e8ecf5; font-weight: 700; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Button { text: "+ Shape"; clicked => { root.add-shape(); } }
+                        Button { text: "▲/▼"; clicked => { root.toggle-layer-visible(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Button { text: "Duplicate"; clicked => { root.duplicate-layer(); } }
+                        Button { text: "Delete"; clicked => { root.delete-layer(); } }
+                    }
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
@@ -80,8 +99,8 @@ export component AppWindow inherits Window {
                                 background: item.selected ? #2a3448 : transparent;
                                 border-radius: 4px;
                                 Text {
-                                    text: item.title;
-                                    color: #d8deea;
+                                    text: item.hidden ? "○ " + item.title : "● " + item.title;
+                                    color: item.hidden ? #6e7688 : #d8deea;
                                     x: 8px;
                                     vertical-alignment: center;
                                 }

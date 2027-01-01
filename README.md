@@ -54,7 +54,7 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 - Audio backend: pure-Rust WAV reader/writer/converter, scene audio mixing (`mix_scene_audio`), ffmpeg decode fallback for m4a/mp3/ogg.
 - Export pipeline: PNG still, animated GIF (`gif` crate), MP4 via ffmpeg stdin piping, WAV scene audio mix (`--export wav` / `export_video format=wav`).
 - wgpu canvas: per-effect WGSL pipelines on offscreen ping-pong textures (separable box blur, glow/bloom, brightness/contrast/saturation/vignette grade, chromatic split, pixelate, hue rotation, invert, sepia, sharpen/unsharp, threshold, posterize, RGB split (angle), scanlines, color temperature, exposure); parameters come from active layers' `<effect>` nodes via `effect_passes_from_scene`; fullscreen-triangle shaders + readback.
-- Slint editor: project title, layers list, effects list (scrollable), preview image, timeline slider, playback timer, new/open/save/export PNG.
+- Slint editor: project title, layers list (hidden indicator), layer buttons (add shape, toggle visibility, duplicate, delete), effects list (scrollable, click to apply to selected layer), preview image, timeline slider, playback timer, PNG/GIF/MP4 export.
 - MCP backend (23 tools): `initialize`, `tools/list`, `tools/call` with `list_projects`, `get_project`, `create_project`, `add_shape`, `set_layer_hidden`, `set_layer_visible`, `set_layer`, `get_layer`, `duplicate_layer`, `delete_layer`, `add_effect`, `set_effect`, `remove_effect`, `list_effects`, `describe_effect`, `add_marker`, `set_keyframe`, `delete_keyframes`, `split_layer`, `undo`, `import_alight` (XML/ZIP), `render_frame`, `export_video` (PNG/GIF/MP4).
 
 Known to be unfinished / next:
