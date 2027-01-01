@@ -1,0 +1,34 @@
+//! `am-engine` — render loop, preview cache, frame server, playback engine.
+//!
+//! Provides the runtime that sits between the editor UI and the renderer:
+//! - [`cache::PreviewCache`] — bounded LRU frame cache keyed by `(scene_hash, time, size)`
+//! - [`loop_runner::RenderLoop`] — fixed-timestep deferred render loop with coalescing
+//! - [`frame_server::FrameServer`] — request/response frame rendering used by MCP + UI
+//! - [`playback::Playback`] — timeline clock with play/pause/seek/loop
+//! - [`audio::AudioMixer`] — scene audio mixing (feature `audio`)
+//! - [`export::ExportQueue`] — background export jobs with progress/cancel
+//! - [`asset_pipeline::AssetPipeline`] — font/effect/media discovery and change detection
+//! - [`timeline::Timeline`] — keyframe timeline utilities and frame snapping
+//! - [`render_graph::RenderGraph`] — DAG scheduling for multi-pass compositing
+
+pub mod asset_pipeline;
+pub mod audio;
+pub mod cache;
+pub mod export;
+pub mod frame_server;
+pub mod loop_runner;
+pub mod playback;
+pub mod render_graph;
+pub mod timeline;
+
+pub use asset_pipeline::{AssetChanges, AssetEntry, AssetKind, AssetPipeline};
+pub use cache::{PreviewCache, PreviewKey};
+pub use export::{ExportJob, ExportJobStatus as ExportStatus, ExportQueue};
+pub use frame_server::{FrameRequest, FrameResponse, FrameServer};
+pub use loop_runner::{RenderLoop, RenderLoopStats};
+pub use playback::{Playback, PlaybackState};
+pub use render_graph::{PassId, PassKind, RenderGraph, RenderGraphError, RenderPass};
+pub use timeline::{Easing, Keyframe, KeyframeTrack, Timeline};
+
+/// Default preview cache budget in bytes (64 MiB).
+pub const DEFAULT_CACHE_BUDGET_BYTES: usize = 64 * 1024 * 1024;

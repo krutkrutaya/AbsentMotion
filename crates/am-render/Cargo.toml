@@ -13,5 +13,11 @@ bytemuck.workspace = true
 png.workspace = true
 gif.workspace = true
 
+[features]
+default = []
+foss = []
+compat = []
+wgpu = []
+
 [dev-dependencies]
 tempfile.workspace = true

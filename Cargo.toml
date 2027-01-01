@@ -6,10 +6,20 @@ members = [
     "crates/am-ui",
     "crates/am-mcp",
     "crates/am-app",
+    "crates/am-engine",
+    "crates/am-desktop",
+    "crates/am-android",
+    "crates/am-ios",
+    "crates/am-assets",
+    "crates/am-tools",
+    "crates/am-ai",
+    "crates/am-fla",
+    "crates/am-apk",
+    "crates/am-ipa",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "6.1.1-rust"
 edition = "2021"
 license = "GPL-3.0-only"
 
