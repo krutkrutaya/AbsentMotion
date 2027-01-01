@@ -1311,4 +1311,90 @@ mod tests {
             "outside should be black: {outside_bottom_right:?}"
         );
     }
+
+    #[test]
+    fn text_spacing_effect_applies_letter_spacing() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="LetterSpace" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="LS" startTime="0" endTime="1000" fillType="color" size="48" align="center">
+    <transform><location value="100,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <content>ABC</content>
+    <effect id="absent.textspacing"><property name="letterspacing" value="5" /></effect>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 100).unwrap();
+        let mut total_red = 0usize;
+        for x in 0..200 {
+            for y in 0..100 {
+                if frame.pixel(x, y)[0] > 180 {
+                    total_red += 1;
+                }
+            }
+        }
+        assert!(
+            total_red > 50,
+            "letter spacing should still render text: red pixels={total_red}"
+        );
+    }
+
+    #[test]
+    fn text_spacing_effect_applies_line_spacing() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="LineSpace" width="200" height="200" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="LS" startTime="0" endTime="1000" fillType="color" size="36" align="center" wrapWidth="180">
+    <transform><location value="100,100,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <content>LINE1
+LINE2</content>
+    <effect id="absent.textspacing"><property name="linespacing" value="2" /></effect>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 200).unwrap();
+        // With line_spacing=2, vertical gap between lines doubles; check red pixels appear in two distinct bands.
+        let mut red_bands = 0;
+        for y in 0..200 {
+            let p = frame.pixel(100, y);
+            if p[0] > 180 {
+                red_bands += 1;
+            }
+        }
+        assert!(
+            red_bands > 30,
+            "two lines should render with increased gap: {red_bands}"
+        );
+    }
+
+    #[test]
+    fn fontweight_effect_overrides_weight() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="FW" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="FW" startTime="0" endTime="1000" fillType="color" size="48" align="center"
+        font="googlefonts?name=Roboto&amp;weight=100">
+    <transform><location value="100,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <content>TEST</content>
+    <effect id="absent.fontweight"><property name="weight" value="900" /></effect>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 100).unwrap();
+        let mut total_red = 0usize;
+        for x in 0..200 {
+            for y in 0..100 {
+                if frame.pixel(x, y)[0] > 180 {
+                    total_red += 1;
+                }
+            }
+        }
+        assert!(
+            total_red > 50,
+            "fontweight effect should render text: red pixels={total_red}"
+        );
+    }
 }

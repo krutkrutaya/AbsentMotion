@@ -1541,15 +1541,15 @@ fn draw_text_layer(
         .get("size")
         .and_then(|v| v.parse::<f32>().ok())
         .or_else(|| layer.prop("fontSize").and_then(|v| v.first().copied()))
-        .unwrap_or(48.0)
+        .unwrap_or(18.0)
         .max(4.0);
     let wrap_width = layer
         .node
         .get("wrapWidth")
         .and_then(|v| v.parse::<f32>().ok())
         .or_else(|| layer.prop("wrapWidth").and_then(|v| v.first().copied()))
-        .unwrap_or(0.0);
-    let align = layer.node.get("align").unwrap_or("center");
+        .unwrap_or(512.0);
+    let align = layer.node.get("align").unwrap_or("left");
     let family_owned = layer.prop_text("fontFamily");
     let raw_font = layer.node.get("font").unwrap_or("");
     let font_family = if raw_font.starts_with("googlefonts?") {
@@ -1573,9 +1573,39 @@ fn draw_text_layer(
             .unwrap_or("sans-serif")
             .to_string()
     };
+    let weight_attr;
+    let font_attr = layer.node.get("font");
+    let weight_from_effect = layer
+        .node
+        .children_named("effect")
+        .find(|e| {
+            matches!(
+                e.get("id"),
+                Some("absent.fontweight") | Some("com.alightcreative.effects.fontweight")
+            )
+        })
+        .and_then(|e| {
+            e.children_named("property")
+                .find(|p| p.get("name") == Some("weight"))
+                .and_then(|p| p.get("value"))
+                .and_then(|v| v.parse::<i32>().ok())
+        })
+        .or_else(|| {
+            layer
+                .node
+                .get("font")
+                .and_then(|v| v.split('&').find_map(|part| part.strip_prefix("weight=")))
+                .and_then(|v| v.parse::<i32>().ok())
+        });
+    let effective_font_attr = if let Some(weight) = weight_from_effect {
+        weight_attr = format!("weight={weight}");
+        Some(weight_attr.as_str())
+    } else {
+        font_attr
+    };
     let Some(typeface) = resolve_typeface(
         &font_family,
-        layer.node.get("font"),
+        effective_font_attr,
         options.base_dir.as_deref(),
     ) else {
         return;
@@ -1588,7 +1618,27 @@ fn draw_text_layer(
         text.split('\n').map(str::to_string).collect()
     };
 
-    let line_height = size * 1.2;
+    let (letter_spacing, line_spacing_mult) = layer
+        .node
+        .children_named("effect")
+        .find(|e| {
+            matches!(
+                e.get("id"),
+                Some("absent.textspacing") | Some("com.alightcreative.effects.textspacing")
+            )
+        })
+        .map(|e| {
+            let value_of = |name: &str, fallback: f32| {
+                e.children_named("property")
+                    .find(|p| p.get("name") == Some(name))
+                    .and_then(|p| p.get("value"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(fallback)
+            };
+            (value_of("letterspacing", 0.0), value_of("linespacing", 1.0))
+        })
+        .unwrap_or((0.0, 1.0));
+    let line_height = size * 1.2 * line_spacing_mult;
     let total_height = lines.len() as f32 * line_height;
     let start_y = -(total_height * 0.5) + size * 0.3;
 
@@ -1602,14 +1652,55 @@ fn draw_text_layer(
     };
 
     draw_text_shadow_and_border(
-        canvas, layer, &lines, opacity, blend, &font, size, wrap_w, align, start_y,
+        canvas,
+        layer,
+        &lines,
+        opacity,
+        blend,
+        &font,
+        size,
+        wrap_w,
+        align,
+        start_y,
+        letter_spacing,
+        line_spacing_mult,
     );
 
     for (i, line) in lines.iter().enumerate() {
         let y = start_y + i as f32 * line_height;
-        let (x_offset, paint) =
-            create_text_paint(layer, opacity, blend, line, &font, align, wrap_w);
-        canvas.draw_str(line, (x_offset, y), &font, &paint);
+        let (x_offset, paint) = create_text_paint(
+            layer,
+            opacity,
+            blend,
+            line,
+            &font,
+            align,
+            wrap_w,
+            letter_spacing,
+        );
+        draw_text_line(canvas, line, (x_offset, y), &font, &paint, letter_spacing);
+    }
+}
+
+fn draw_text_line(
+    canvas: &skia_safe::Canvas,
+    line: &str,
+    origin: (f32, f32),
+    font: &skia_safe::Font,
+    paint: &Paint,
+    letter_spacing: f32,
+) {
+    if letter_spacing == 0.0 {
+        canvas.draw_str(line, origin, font, paint);
+        return;
+    }
+    let mut x = origin.0;
+    for ch in line.chars() {
+        let mut buf = [0u8; 4];
+        let encoded: &str = ch.encode_utf8(&mut buf);
+        canvas.draw_str(encoded, (x, origin.1), font, paint);
+        let advance = font.measure_str(encoded, None).0 + letter_spacing;
+        x += advance;
     }
 }
 
@@ -1659,13 +1750,19 @@ fn create_text_paint(
     font: &skia_safe::Font,
     align: &str,
     wrap_w: f32,
+    letter_spacing: f32,
 ) -> (f32, Paint) {
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     if let Some(blend) = blend {
         paint.set_blend_mode(blend);
     }
-    let line_width = font.measure_str(line, None).0;
+    let line_width = if letter_spacing == 0.0 {
+        font.measure_str(line, None).0
+    } else {
+        let chars = line.chars().count() as f32;
+        font.measure_str(line, None).0 + letter_spacing * (chars - 1.0).max(0.0)
+    };
     if layer.fill_type() == "gradient" {
         if let Some(grad) = layer.node.child("gradient") {
             let start = grad.get("start").and_then(parse_vec2).unwrap_or([0.0, 0.5]);
@@ -1694,6 +1791,7 @@ fn create_text_paint(
     (x_offset, paint)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_shadow_and_border(
     canvas: &skia_safe::Canvas,
     layer: &Layer,
@@ -1705,16 +1803,23 @@ fn draw_text_shadow_and_border(
     wrap_w: f32,
     align: &str,
     start_y: f32,
+    letter_spacing: f32,
+    line_spacing_mult: f32,
 ) {
     let border = layer.node.child("border");
     let shadow = layer.node.child("shadow");
     if border.is_none() && shadow.is_none() {
         return;
     }
-    let line_height = size * 1.2;
+    let line_height = size * 1.2 * line_spacing_mult;
     for (i, line) in lines.iter().enumerate() {
         let y = start_y + i as f32 * line_height;
-        let line_width = font.measure_str(line, None).0;
+        let line_width = if letter_spacing == 0.0 {
+            font.measure_str(line, None).0
+        } else {
+            let chars = line.chars().count() as f32;
+            font.measure_str(line, None).0 + letter_spacing * (chars - 1.0).max(0.0)
+        };
         let x = align_offset(align, line_width, wrap_w);
         if let Some(shadow) = shadow {
             let mut paint = Paint::default();
@@ -1745,7 +1850,14 @@ fn draw_text_shadow_and_border(
                     None,
                 ));
             }
-            canvas.draw_str(line, (x, y + blur * 0.25), font, &paint);
+            draw_text_line(
+                canvas,
+                line,
+                (x, y + blur * 0.25),
+                font,
+                &paint,
+                letter_spacing,
+            );
         }
         if let Some(border) = border {
             let mut paint = Paint::default();
@@ -1769,7 +1881,7 @@ fn draw_text_shadow_and_border(
             if border.get("direction") == Some("inside") {
                 paint.set_stroke_width(thickness * -1.0);
             }
-            canvas.draw_str(line, (x, y), font, &paint);
+            draw_text_line(canvas, line, (x, y), font, &paint, letter_spacing);
         }
     }
 }
