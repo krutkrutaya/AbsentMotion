@@ -308,15 +308,42 @@ pub fn export_alight_xml(scene: &Scene) -> String {
     node.to_xml()
 }
 
-pub fn export_alight_file(scene: &Scene, path: &Path) -> Result<(), String> {
+pub fn export_alight_zip(scene: &Scene) -> Result<Vec<u8>, String> {
     let xml = export_alight_xml(scene);
+    let mut buffer = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut buffer));
+        let options =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        writer
+            .start_file("project.xml", options)
+            .map_err(|e| format!("cannot start zip entry: {e}"))?;
+        std::io::Write::write_all(&mut writer, xml.as_bytes())
+            .map_err(|e| format!("cannot write zip entry: {e}"))?;
+        writer
+            .finish()
+            .map_err(|e| format!("cannot finish zip: {e}"))?;
+    }
+    Ok(buffer)
+}
+
+pub fn export_alight_file(scene: &Scene, path: &Path) -> Result<(), String> {
+    let is_zip = path
+        .extension()
+        .map(|e| e.to_string_lossy().eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+    let bytes = if is_zip {
+        export_alight_zip(scene)?
+    } else {
+        export_alight_xml(scene).into_bytes()
+    };
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
     }
-    std::fs::write(path, xml).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    std::fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -329,6 +356,29 @@ mod tests {
 
     fn catalog() -> EffectCatalog {
         EffectCatalog::load_dir(&base().join("assets/effects")).unwrap()
+    }
+
+    #[test]
+    fn exports_alight_zip_and_reimports() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Zipped export" width="320" height="240" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <property name="size" type="vec2" value="40,40" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let zip_bytes = export_alight_zip(&scene).unwrap();
+        assert!(zip_bytes.starts_with(b"PK\x03\x04"));
+        let imported = import_alight_bytes(&zip_bytes, None, None).unwrap();
+        assert_eq!(imported.scene.title(), "Zipped export");
+        assert_eq!(imported.scene.layers_at(0).len(), 1);
+        // Also check that export_alight_file writes a zip for .zip extensions.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.zip");
+        export_alight_file(&scene, &path).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        assert!(written.starts_with(b"PK\x03\x04"));
     }
 
     #[test]

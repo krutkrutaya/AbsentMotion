@@ -60,5 +60,5 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 Known to be unfinished / next:
 
 - Real-time video playback in the editor with LRU frame caching, full drawing animation, more native effect WGSL passes, font asset loading (woff2/ttf from `testdata/fonts`).
-- Full Alight Motion project import/export format (XML both ways; archive export pending) and remaining MCP parity tools.
+- Full Alight Motion project import/export format (XML and ZIP archive both ways) and remaining MCP parity tools.
 - More MCP tools matching the Kotlin server.
