@@ -14,7 +14,7 @@ crates/am-render  Skia scene renderer + wgpu canvas/WGSL shader pass
 crates/am-ui      Slint UI (app.slint)
 crates/am-mcp     MCP JSON-RPC backend over stdio
 crates/am-app     desktop binary: GUI, headless renderer, MCP mode
-assets/effects    effect definitions (copied from the Kotlin app)
+assets/effects    effect definitions (shared catalog)
 testdata          sample scenes/media
 ```
 
@@ -45,7 +45,7 @@ cargo run -p am-app -- --headless --no-gpu --out build/skia.png
 
 ## Current status
 
-This is a test branch for the rewrite; the Kotlin/Compose app in the main repository stays untouched. Working so far:
+This is a test branch for the rewrite. Working so far:
 
 - Scene XML parse/write round-trip, keyframe sampling (`cubicBezier`, bounce/elastic/step/cyclic/random easing, hold, reverse), colours, layer transforms/opacity, bookmarks/media metadata.
 - Effects catalog loader for the 272 shared effect JSON definitions.
@@ -61,4 +61,4 @@ Known to be unfinished / next:
 
 - Real-time video playback in the editor with LRU frame caching, full drawing animation, more native effect WGSL passes, font asset loading (woff2/ttf from `testdata/fonts`).
 - Full Alight Motion project import/export format (XML and ZIP archive both ways) and remaining MCP parity tools.
-- More MCP tools matching the Kotlin server.
+- More MCP tools matching the original server.

@@ -102,6 +102,7 @@ dependencies = [
  "png 0.17.16",
  "pollster",
  "skia-safe",
+ "tempfile",
  "wgpu 0.20.1",
 ]
 
