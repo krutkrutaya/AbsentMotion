@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="FontTest" width="400" height="200" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="LocalFont" startTime="0" endTime="1000" fillType="color" size="32" font="AxisTest.ttf" wrapWidth="380" align="left">
+    <transform><location value="20,50,0" /></transform>
+    <fillColor value="#ffffffff" />
+    <content>Local Font Test</content>
+  </text>
+  <text id="2" label="Woff2Font" startTime="0" endTime="1000" fillType="color" size="32" font="AxisTest.woff2" wrapWidth="380" align="left">
+    <transform><location value="20,120,0" /></transform>
+    <fillColor value="#ff00ffff" />
+    <content>WOFF2 Font Test</content>
+  </text>
+</scene>
