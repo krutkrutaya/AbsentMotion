@@ -516,8 +516,240 @@ fn arc_points(radius: f32, start_deg: f32, end_deg: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
+fn read_svg_num(bytes: &[u8], i: &mut usize) -> Option<f32> {
+    while *i < bytes.len() && (bytes[*i].is_ascii_whitespace() || bytes[*i] == b',') {
+        *i += 1;
+    }
+    let start = *i;
+    if *i < bytes.len() && (bytes[*i] == b'-' || bytes[*i] == b'+') {
+        *i += 1;
+    }
+    let mut seen_dot = false;
+    while *i < bytes.len() && (bytes[*i].is_ascii_digit() || (bytes[*i] == b'.' && !seen_dot)) {
+        if bytes[*i] == b'.' {
+            seen_dot = true;
+        }
+        *i += 1;
+    }
+    if *i < bytes.len() && (bytes[*i] == b'e' || bytes[*i] == b'E') {
+        *i += 1;
+        if *i < bytes.len() && (bytes[*i] == b'-' || bytes[*i] == b'+') {
+            *i += 1;
+        }
+        while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+            *i += 1;
+        }
+    }
+    if *i == start {
+        return None;
+    }
+    std::str::from_utf8(&bytes[start..*i])
+        .ok()?
+        .parse::<f32>()
+        .ok()
+}
+
+fn svg_path_into(builder: &mut skia_safe::PathBuilder, d: &str) -> bool {
+    let bytes = d.as_bytes();
+    let mut i = 0usize;
+    let mut cmd = b' ';
+    let (mut cx, mut cy) = (0f32, 0f32);
+    let (mut sx, mut sy) = (0f32, 0f32);
+    let mut count = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i].is_ascii_alphabetic() {
+            cmd = bytes[i];
+            i += 1;
+            if cmd == b'Z' || cmd == b'z' {
+                builder.close();
+                cx = sx;
+                cy = sy;
+                continue;
+            }
+        }
+        let rel = cmd.is_ascii_lowercase();
+        let op = cmd.to_ascii_uppercase();
+        match op {
+            b'M' => {
+                let (Some(x), Some(y)) = (read_svg_num(bytes, &mut i), read_svg_num(bytes, &mut i))
+                else {
+                    break;
+                };
+                let px = if rel { cx + x } else { x };
+                let py = if rel { cy + y } else { y };
+                builder.move_to((px, py));
+                cx = px;
+                cy = py;
+                sx = px;
+                sy = py;
+                cmd = if rel { b'l' } else { b'L' };
+                count += 1;
+            }
+            b'L' => {
+                let (Some(x), Some(y)) = (read_svg_num(bytes, &mut i), read_svg_num(bytes, &mut i))
+                else {
+                    break;
+                };
+                let px = if rel { cx + x } else { x };
+                let py = if rel { cy + y } else { y };
+                builder.line_to((px, py));
+                cx = px;
+                cy = py;
+                count += 1;
+            }
+            b'H' => {
+                let Some(x) = read_svg_num(bytes, &mut i) else {
+                    break;
+                };
+                let px = if rel { cx + x } else { x };
+                builder.line_to((px, cy));
+                cx = px;
+                count += 1;
+            }
+            b'V' => {
+                let Some(y) = read_svg_num(bytes, &mut i) else {
+                    break;
+                };
+                let py = if rel { cy + y } else { y };
+                builder.line_to((cx, py));
+                cy = py;
+                count += 1;
+            }
+            b'C' => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x), Some(y)) = (
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let px = if rel { cx + x } else { x };
+                let py = if rel { cy + y } else { y };
+                let c1 = (
+                    if rel { cx + x1 } else { x1 },
+                    if rel { cy + y1 } else { y1 },
+                );
+                let c2 = (
+                    if rel { cx + x2 } else { x2 },
+                    if rel { cy + y2 } else { y2 },
+                );
+                builder.cubic_to(c1, c2, (px, py));
+                cx = px;
+                cy = py;
+                count += 1;
+            }
+            b'Q' => {
+                let (Some(x1), Some(y1), Some(x), Some(y)) = (
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                    read_svg_num(bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let px = if rel { cx + x } else { x };
+                let py = if rel { cy + y } else { y };
+                let c1 = (
+                    if rel { cx + x1 } else { x1 },
+                    if rel { cy + y1 } else { y1 },
+                );
+                builder.quad_to(c1, (px, py));
+                cx = px;
+                cy = py;
+                count += 1;
+            }
+            _ => break,
+        }
+    }
+    count > 0
+}
+
+fn custom_path(layer: &Layer, path_node: &am_core::XmlNode) -> Option<skia_safe::Path> {
+    if let Some(d) = path_node.get("d") {
+        let mut builder = skia_safe::PathBuilder::new();
+        if svg_path_into(&mut builder, d) {
+            return Some(builder.detach());
+        }
+    }
+    let contours: Vec<&am_core::XmlNode> = path_node.children_named("contour").collect();
+    if !contours.is_empty() {
+        let mut builder = skia_safe::PathBuilder::new();
+        let mut any = false;
+        let mut exclude = false;
+        for contour in contours {
+            if let Some(d) = contour.get("d") {
+                any |= svg_path_into(&mut builder, d);
+            }
+            if contour.get("exclude") == Some("true") {
+                exclude = true;
+            }
+        }
+        if any {
+            let mut path = builder.detach();
+            if exclude {
+                path.set_fill_type(skia_safe::PathFillType::EvenOdd);
+            }
+            return Some(path);
+        }
+    }
+    let knots: Vec<&am_core::XmlNode> = path_node.children_named("knot").collect();
+    if knots.len() >= 2 {
+        let mut pts: Vec<([f32; 2], [f32; 2], [f32; 2])> = Vec::new();
+        for knot in knots {
+            let p = knot
+                .child("p")
+                .and_then(|n| node_value(n, layer.t))
+                .and_then(|s| parse_vec2(&s))?;
+            let in_ = knot
+                .child("in")
+                .and_then(|n| node_value(n, layer.t))
+                .and_then(|s| parse_vec2(&s))
+                .unwrap_or([0.0, 0.0]);
+            let out = knot
+                .child("out")
+                .and_then(|n| node_value(n, layer.t))
+                .and_then(|s| parse_vec2(&s))
+                .unwrap_or([0.0, 0.0]);
+            pts.push((p, in_, out));
+        }
+        let mut builder = skia_safe::PathBuilder::new();
+        builder.move_to((pts[0].0[0], pts[0].0[1]));
+        for i in 1..pts.len() {
+            let prev = pts[i - 1];
+            let cur = pts[i];
+            let c1 = (prev.0[0] + prev.2[0], prev.0[1] + prev.2[1]);
+            let c2 = (cur.0[0] + cur.1[0], cur.0[1] + cur.1[1]);
+            builder.cubic_to(c1, c2, (cur.0[0], cur.0[1]));
+        }
+        if path_node.get("closed") == Some("true") {
+            let last = pts[pts.len() - 1];
+            let first = pts[0];
+            let c1 = (last.0[0] + last.2[0], last.0[1] + last.2[1]);
+            let c2 = (first.0[0] + first.1[0], first.0[1] + first.1[1]);
+            builder.cubic_to(c1, c2, (first.0[0], first.0[1]));
+            builder.close();
+        }
+        return Some(builder.detach());
+    }
+    None
+}
+
 fn shape_path(layer: &Layer, shape: &str, w: f32, h: f32, rect: Rect) -> skia_safe::Path {
     let mut builder = skia_safe::PathBuilder::new();
+    if let Some(path_node) = layer.node.child("path") {
+        if let Some(path) = custom_path(layer, path_node) {
+            return path;
+        }
+    }
     if shape.starts_with("callout") {
         let radius = scalar_prop(layer, "cornerRadius", w.min(h) * 0.15);
         let rrect = RRect::new_rect_xy(rect, radius, radius);

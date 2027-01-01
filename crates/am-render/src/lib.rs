@@ -683,7 +683,7 @@ mod tests {
             ("testdata/scenes/audit.xml", true),
             ("testdata/scenes/easing.xml", true),
             ("testdata/scenes/media.xml", false), // no keyframes
-            ("testdata/scenes/shapes.xml", false), // drawing keyframes not yet supported
+            ("testdata/scenes/shapes.xml", true),
             ("testdata/scenes/styles.xml", true),
             ("testdata/scenes/text.xml", true),
         ];
@@ -776,6 +776,93 @@ mod tests {
         assert!(
             colored > 20,
             "googlefonts name parsed should render text: {colored}"
+        );
+    }
+
+    #[test]
+    fn svg_path_shape_is_filled() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Path" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Path" startTime="0" endTime="1000" fillType="color">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <path d="M 0 -30 L 30 30 L -30 30 Z" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let inside = frame.pixel(50, 60);
+        assert!(
+            inside[1] > 180,
+            "triangle center should be green: {inside:?}"
+        );
+        let corner = frame.pixel(5, 5);
+        assert!(corner[1] < 40, "corner should be black: {corner:?}");
+    }
+
+    #[test]
+    fn svg_path_contour_exclude_cuts_a_hole() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Hole" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Contours" startTime="0" endTime="1000" fillType="color">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <path>
+      <contour d="M -40 -40 L 40 -40 L 40 40 L -40 40 Z" closed="true" />
+      <contour d="M -20 -20 L 20 -20 L 20 20 L -20 20 Z" closed="true" exclude="true" />
+    </path>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let ring = frame.pixel(50, 18);
+        assert!(ring[1] > 150, "ring should be green: {ring:?}");
+        let hole = frame.pixel(50, 50);
+        assert!(hole[1] < 40, "hole should be black: {hole:?}");
+    }
+
+    #[test]
+    fn svg_path_knots_render_and_animate() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Knots" width="120" height="120" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Knots" startTime="0" endTime="1000" fillType="color">
+    <transform><location value="60,60,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <path closed="true">
+      <knot><p value="-40,30" /><in value="-15,0" /><out value="15,0" /></knot>
+      <knot><p value="0,-50" /><in value="-20,0" /><out value="20,0" /></knot>
+      <knot>
+        <p>
+          <kf t="0" v="40,30" />
+          <kf t="1" v="40,-20" e="linear" />
+        </p>
+        <in value="0,-20" />
+        <out value="0,20" />
+      </knot>
+    </path>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let start = render_scene_skia(&scene, 0, 120, 120).unwrap();
+        let end = render_scene_skia(&scene, 1000, 120, 120).unwrap();
+        let center = start.pixel(60, 60);
+        assert!(center[1] > 100, "knot path should be filled: {center:?}");
+        let mut changed = 0;
+        for y in 0..120 {
+            for x in 0..120 {
+                let a = start.pixel(x, y);
+                let b = end.pixel(x, y);
+                if a[1] != b[1] {
+                    changed += 1;
+                }
+            }
+        }
+        assert!(
+            changed > 10,
+            "knot animation should change pixels: {changed}"
         );
     }
 }
