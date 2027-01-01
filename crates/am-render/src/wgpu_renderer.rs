@@ -57,6 +57,33 @@ pub enum EffectPass {
     Invert {
         amount: f32,
     },
+    Sepia {
+        amount: f32,
+    },
+    Sharpen {
+        amount: f32,
+        radius: f32,
+    },
+    Threshold {
+        level: f32,
+        feather: f32,
+        invert: bool,
+    },
+    Posterize {
+        levels: f32,
+        offset: f32,
+    },
+    RgbSplit {
+        offset: f32,
+        angle: f32,
+    },
+    Scanlines {
+        spacing: f32,
+        darkness: f32,
+    },
+    Temperature {
+        tint: f32,
+    },
 }
 
 pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> {
@@ -204,6 +231,81 @@ pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> 
                     if offset > 0.05 {
                         passes.push(EffectPass::Chromatic { offset });
                     }
+                }
+                "sepia" | "absent.sepia" => {
+                    let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
+                    if amount > 0.001 {
+                        passes.push(EffectPass::Sepia { amount });
+                    }
+                }
+                "sharpen" | "absent.sharpen" => {
+                    let amount = layer
+                        .effect_prop_text(effect, "sharpness")
+                        .or_else(|| layer.effect_prop_text(effect, "amount"))
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(1.0)
+                        .clamp(0.0, 4.0);
+                    let radius = layer.effect_prop(effect, "radius", 1.0).clamp(0.5, 16.0);
+                    if amount > 0.01 {
+                        passes.push(EffectPass::Sharpen { amount, radius });
+                    }
+                }
+                "unsharpmask" | "absent.unsharpmask" => {
+                    let amount = layer.effect_prop(effect, "amount", 0.5).clamp(0.0, 4.0);
+                    let radius =
+                        (layer.effect_prop(effect, "blurRadius", 0.02) * 200.0).clamp(1.0, 32.0);
+                    if amount > 0.01 {
+                        passes.push(EffectPass::Sharpen { amount, radius });
+                    }
+                }
+                "threshold" | "absent.threshold" => {
+                    let level = layer.effect_prop(effect, "level", 0.4).clamp(0.0, 1.0);
+                    let feather = layer.effect_prop(effect, "feather", 0.0).clamp(0.0, 1.0);
+                    let invert = layer.prop_text("invert").as_deref() == Some("true");
+                    passes.push(EffectPass::Threshold {
+                        level,
+                        feather,
+                        invert,
+                    });
+                }
+                "posterize" | "absent.posterize" => {
+                    let levels = layer.effect_prop(effect, "levels", 10.0).clamp(2.0, 64.0);
+                    let offset = layer.effect_prop(effect, "offset", 0.0).clamp(0.0, 1.0);
+                    passes.push(EffectPass::Posterize { levels, offset });
+                }
+                "rgbsplit" | "absent.rgbsplit" => {
+                    let strength = layer.effect_prop(effect, "strength", 0.15).clamp(0.0, 2.0);
+                    let offset = (strength * 60.0).clamp(0.0, 96.0);
+                    let angle = layer.effect_prop(effect, "angle", 0.0).to_radians();
+                    if offset > 0.05 {
+                        passes.push(EffectPass::RgbSplit { offset, angle });
+                    }
+                }
+                "scanlines" | "absent.scanlines" => {
+                    let spacing = layer.effect_prop(effect, "spacing", 6.0).max(1.0);
+                    let darkness = layer.effect_prop(effect, "darkness", 0.4).clamp(0.0, 1.0);
+                    if darkness > 0.001 {
+                        passes.push(EffectPass::Scanlines { spacing, darkness });
+                    }
+                }
+                "temperature" | "absent.temperature" => {
+                    let kelvin = layer.effect_prop(effect, "kelvin", 6500.0).max(1000.0);
+                    let strength = layer.effect_prop(effect, "strength", 1.0).clamp(0.0, 2.0);
+                    let tint = ((6500.0 - kelvin) / 6500.0).clamp(-1.0, 1.0) * strength;
+                    if tint.abs() > 0.001 {
+                        passes.push(EffectPass::Temperature { tint });
+                    }
+                }
+                "exposure" | "absent.exposure" => {
+                    let stops = layer.effect_prop(effect, "stops", 0.7).clamp(-8.0, 8.0);
+                    let offset = layer.effect_prop(effect, "offset", 0.0);
+                    let brightness = (2.0f32.powf(stops) + offset).clamp(0.0, 16.0);
+                    passes.push(EffectPass::Grade {
+                        brightness,
+                        contrast: 1.0,
+                        saturation: 1.0,
+                        vignette: 0.0,
+                    });
                 }
                 _ => {}
             }
@@ -367,6 +469,108 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+const SEPIA_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let amount = clamp(u.data[1].x, 0.0, 1.0);
+    let s = vec3<f32>(
+        dot(c.rgb, vec3<f32>(0.393, 0.769, 0.189)),
+        dot(c.rgb, vec3<f32>(0.349, 0.686, 0.168)),
+        dot(c.rgb, vec3<f32>(0.272, 0.534, 0.131))
+    );
+    return vec4<f32>(clamp(mix(c.rgb, s, amount), vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
+}
+"#;
+
+const SHARPEN_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let amount = clamp(u.data[1].x, 0.0, 4.0);
+    let radius = max(u.data[1].y, 0.5);
+    let size = max(u.data[3].xy, vec2<f32>(1.0));
+    let step = vec2<f32>(radius / size.x, radius / size.y);
+    let n = sample_at(in.uv + vec2<f32>(0.0, -step.y));
+    let s = sample_at(in.uv + vec2<f32>(0.0, step.y));
+    let w = sample_at(in.uv + vec2<f32>(-step.x, 0.0));
+    let e = sample_at(in.uv + vec2<f32>(step.x, 0.0));
+    let avg = (n.rgb + s.rgb + w.rgb + e.rgb) * 0.25;
+    let sharp = c.rgb + (c.rgb - avg) * amount;
+    return vec4<f32>(clamp(sharp, vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
+}
+"#;
+
+const THRESHOLD_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let level = clamp(u.data[1].x, 0.0, 1.0);
+    let feather = clamp(u.data[1].y, 0.0, 1.0);
+    let invert = u.data[1].z;
+    let luma = dot(c.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let lo = level - feather * 0.5;
+    let hi = level + feather * 0.5;
+    var v = smoothstep(lo, max(hi, lo + 0.0001), luma);
+    if invert > 0.5 {
+        v = 1.0 - v;
+    }
+    return vec4<f32>(vec3<f32>(v), c.a);
+}
+"#;
+
+const POSTERIZE_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let levels = max(u.data[1].x, 2.0);
+    let offset = clamp(u.data[1].y, 0.0, 0.99);
+    let q = floor(c.rgb * (levels - 1.0) + 0.5 + offset) / (levels - 1.0);
+    return vec4<f32>(clamp(q, vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
+}
+"#;
+
+const RGBSPLIT_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let offset = u.data[1].x;
+    let angle = u.data[1].y;
+    let size = max(u.data[3].xy, vec2<f32>(1.0));
+    let dir = vec2<f32>(cos(angle), sin(angle)) * offset / size;
+    let r = sample_at(in.uv + dir).r;
+    let g = sample_at(in.uv).g;
+    let b = sample_at(in.uv - dir).b;
+    let a = sample_at(in.uv).a;
+    return vec4<f32>(r, g, b, a);
+}
+"#;
+
+const SCANLINES_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let spacing = max(u.data[1].x, 1.0);
+    let darkness = clamp(u.data[1].y, 0.0, 1.0);
+    let height = max(u.data[3].y, 1.0);
+    let pixel_y = in.uv.y * height;
+    let line = step(0.5, fract(pixel_y / spacing));
+    let factor = 1.0 - darkness * line;
+    return vec4<f32>(c.rgb * clamp(factor, 0.0, 1.0), c.a);
+}
+"#;
+
+const TEMPERATURE_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let tint = clamp(u.data[1].x, -1.0, 1.0);
+    let r = clamp(c.r + tint * 0.25, 0.0, 1.0);
+    let g = c.g + tint * 0.05 * (1.0 - abs(tint));
+    let b = clamp(c.b - tint * 0.25, 0.0, 1.0);
+    return vec4<f32>(r, g, b, c.a);
+}
+"#;
+
 pub struct WgpuCanvas {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -377,6 +581,13 @@ pub struct WgpuCanvas {
     pixelate_pipeline: wgpu::RenderPipeline,
     hue_pipeline: wgpu::RenderPipeline,
     invert_pipeline: wgpu::RenderPipeline,
+    sepia_pipeline: wgpu::RenderPipeline,
+    sharpen_pipeline: wgpu::RenderPipeline,
+    threshold_pipeline: wgpu::RenderPipeline,
+    posterize_pipeline: wgpu::RenderPipeline,
+    rgbsplit_pipeline: wgpu::RenderPipeline,
+    scanlines_pipeline: wgpu::RenderPipeline,
+    temperature_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
@@ -484,6 +695,48 @@ impl WgpuCanvas {
             "am-invert-pipeline",
             &format!("{COMMON_WGSL}\n{INVERT_FRAG}"),
         );
+        let sepia_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-sepia-pipeline",
+            &format!("{COMMON_WGSL}\n{SEPIA_FRAG}"),
+        );
+        let sharpen_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-sharpen-pipeline",
+            &format!("{COMMON_WGSL}\n{SHARPEN_FRAG}"),
+        );
+        let threshold_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-threshold-pipeline",
+            &format!("{COMMON_WGSL}\n{THRESHOLD_FRAG}"),
+        );
+        let posterize_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-posterize-pipeline",
+            &format!("{COMMON_WGSL}\n{POSTERIZE_FRAG}"),
+        );
+        let rgbsplit_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-rgbsplit-pipeline",
+            &format!("{COMMON_WGSL}\n{RGBSPLIT_FRAG}"),
+        );
+        let scanlines_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-scanlines-pipeline",
+            &format!("{COMMON_WGSL}\n{SCANLINES_FRAG}"),
+        );
+        let temperature_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-temperature-pipeline",
+            &format!("{COMMON_WGSL}\n{TEMPERATURE_FRAG}"),
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("am-canvas-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -504,6 +757,13 @@ impl WgpuCanvas {
             pixelate_pipeline,
             hue_pipeline,
             invert_pipeline,
+            sepia_pipeline,
+            sharpen_pipeline,
+            threshold_pipeline,
+            posterize_pipeline,
+            rgbsplit_pipeline,
+            scanlines_pipeline,
+            temperature_pipeline,
             bind_group_layout,
             sampler,
         })
@@ -700,6 +960,111 @@ impl WgpuCanvas {
                         ));
                     }
                 }
+                EffectPass::Sepia { amount } => {
+                    if *amount > 0.001 {
+                        gpu_passes.push((
+                            7,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*amount, 0.0, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Sharpen { amount, radius } => {
+                    if *amount > 0.01 {
+                        gpu_passes.push((
+                            8,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*amount, *radius, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Threshold {
+                    level,
+                    feather,
+                    invert,
+                } => {
+                    gpu_passes.push((
+                        9,
+                        Uniforms {
+                            data: [
+                                [1.0, 1.0, 1.0, 0.0],
+                                [*level, *feather, if *invert { 1.0 } else { 0.0 }, 0.0],
+                                [0.0; 4],
+                                [width as f32, height as f32, 0.0, 0.0],
+                            ],
+                        },
+                    ));
+                }
+                EffectPass::Posterize { levels, offset } => {
+                    gpu_passes.push((
+                        10,
+                        Uniforms {
+                            data: [
+                                [1.0, 1.0, 1.0, 0.0],
+                                [*levels, *offset, 0.0, 0.0],
+                                [0.0; 4],
+                                [width as f32, height as f32, 0.0, 0.0],
+                            ],
+                        },
+                    ));
+                }
+                EffectPass::RgbSplit { offset, angle } => {
+                    if *offset > 0.05 {
+                        gpu_passes.push((
+                            11,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*offset, *angle, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Scanlines { spacing, darkness } => {
+                    if *darkness > 0.001 {
+                        gpu_passes.push((
+                            12,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*spacing, *darkness, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Temperature { tint } => {
+                    if tint.abs() > 0.001 {
+                        gpu_passes.push((
+                            13,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*tint, 0.0, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
             }
         }
         if gpu_passes.is_empty() {
@@ -745,7 +1110,14 @@ impl WgpuCanvas {
                 3 => &self.chromatic_pipeline,
                 4 => &self.pixelate_pipeline,
                 5 => &self.hue_pipeline,
-                _ => &self.invert_pipeline,
+                6 => &self.invert_pipeline,
+                7 => &self.sepia_pipeline,
+                8 => &self.sharpen_pipeline,
+                9 => &self.threshold_pipeline,
+                10 => &self.posterize_pipeline,
+                11 => &self.rgbsplit_pipeline,
+                12 => &self.scanlines_pipeline,
+                _ => &self.temperature_pipeline,
             };
             let mut encoder = self
                 .device
@@ -1179,6 +1551,260 @@ mod tests {
             passes
                 .iter()
                 .any(|p| matches!(p, EffectPass::Chromatic { offset } if *offset > 10.0)),
+            "{passes:?}"
+        );
+    }
+
+    #[test]
+    fn sepia_effect_warms_colors() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                input.set_pixel(x, y, [128, 128, 128, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(&input, &[EffectPass::Sepia { amount: 1.0 }])
+            .unwrap();
+        let p = out.pixel(1, 1);
+        assert!(p[0] > p[2], "sepia should make gray warm (R > B): {p:?}");
+        assert_eq!(p[3], 255);
+    }
+
+    #[test]
+    fn sharpen_effect_increases_edge_contrast() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(16, 4);
+        for y in 0..4 {
+            for x in 0..16 {
+                let v = if x < 8 { 80 } else { 160 };
+                input.set_pixel(x, y, [v, v, v, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(
+                &input,
+                &[EffectPass::Sharpen {
+                    amount: 1.5,
+                    radius: 1.0,
+                }],
+            )
+            .unwrap();
+        let dark_side = out.pixel(7, 1);
+        let light_side = out.pixel(8, 1);
+        assert!(
+            dark_side[0] < 80,
+            "dark side of the edge should get darker: {dark_side:?}"
+        );
+        assert!(
+            light_side[0] > 160,
+            "light side of the edge should get lighter: {light_side:?}"
+        );
+    }
+
+    #[test]
+    fn threshold_effect_splits_into_two_tones() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(16, 4);
+        for y in 0..4 {
+            for x in 0..16 {
+                let v = if x < 8 { 40 } else { 220 };
+                input.set_pixel(x, y, [v, v, v, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(
+                &input,
+                &[EffectPass::Threshold {
+                    level: 0.5,
+                    feather: 0.0,
+                    invert: false,
+                }],
+            )
+            .unwrap();
+        let dark = out.pixel(2, 2);
+        let bright = out.pixel(12, 2);
+        assert!(dark[0] < 10, "dark half should be black: {dark:?}");
+        assert!(bright[0] > 245, "bright half should be white: {bright:?}");
+        let inverted = canvas
+            .apply_effect_chain(
+                &input,
+                &[EffectPass::Threshold {
+                    level: 0.5,
+                    feather: 0.0,
+                    invert: true,
+                }],
+            )
+            .unwrap();
+        assert!(
+            inverted.pixel(2, 2)[0] > 245,
+            "inverted dark half should be white"
+        );
+    }
+
+    #[test]
+    fn posterize_effect_quantizes_colors() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(8, 1);
+        for x in 0..8 {
+            let v = (x as u8) * 30;
+            input.set_pixel(x, 0, [v, v, v, 255]);
+        }
+        let out = canvas
+            .apply_effect_chain(
+                &input,
+                &[EffectPass::Posterize {
+                    levels: 3.0,
+                    offset: 0.0,
+                }],
+            )
+            .unwrap();
+        let mut values = std::collections::HashSet::new();
+        for x in 0..8 {
+            values.insert(out.pixel(x, 0)[0]);
+        }
+        assert!(
+            values.len() <= 3,
+            "posterize should produce at most 3 levels, got {values:?}"
+        );
+    }
+
+    #[test]
+    fn rgbsplit_effect_splits_channels_along_angle() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(32, 8);
+        for y in 0..8 {
+            for x in 0..32 {
+                let inside = (12..20).contains(&x);
+                input.set_pixel(
+                    x,
+                    y,
+                    if inside {
+                        [255, 255, 255, 255]
+                    } else {
+                        [0, 0, 0, 255]
+                    },
+                );
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(
+                &input,
+                &[EffectPass::RgbSplit {
+                    offset: 4.0,
+                    angle: 0.0,
+                }],
+            )
+            .unwrap();
+        let edge = out.pixel(21, 4);
+        assert!(
+            (edge[0] as i32 - edge[2] as i32).abs() > 50,
+            "channels should split at the edge: {edge:?}"
+        );
+    }
+
+    #[test]
+    fn scanlines_effect_darkens_alternating_rows() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(4, 16);
+        for y in 0..16 {
+            for x in 0..4 {
+                input.set_pixel(x, y, [255, 255, 255, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(
+                &input,
+                &[EffectPass::Scanlines {
+                    spacing: 4.0,
+                    darkness: 0.8,
+                }],
+            )
+            .unwrap();
+        let rows: Vec<u8> = (0..16).map(|y| out.pixel(1, y)[0]).collect();
+        let bright = rows.iter().copied().max().unwrap_or(0);
+        let dark = rows.iter().copied().min().unwrap_or(255);
+        assert!(
+            bright > dark + 60,
+            "scanlines should darken some rows: bright={bright} dark={dark} rows={rows:?}"
+        );
+    }
+
+    #[test]
+    fn temperature_effect_shifts_red_and_blue() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                input.set_pixel(x, y, [128, 128, 128, 255]);
+            }
+        }
+        let warm = canvas
+            .apply_effect_chain(&input, &[EffectPass::Temperature { tint: 0.8 }])
+            .unwrap()
+            .pixel(1, 1);
+        let cool = canvas
+            .apply_effect_chain(&input, &[EffectPass::Temperature { tint: -0.8 }])
+            .unwrap()
+            .pixel(1, 1);
+        assert!(
+            warm[0] > warm[2],
+            "positive tint should be warm (R > B): {warm:?}"
+        );
+        assert!(
+            cool[2] > cool[0],
+            "negative tint should be cool (B > R): {cool:?}"
+        );
+    }
+
+    #[test]
+    fn extra3_scene_effects_map_to_gpu_passes() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="FX3" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <fillColor value="#ffff0000" />
+    <effect id="sepia"><property name="amount" value="0.5" /></effect>
+    <effect id="sharpen"><property name="sharpness" value="1.2" /><property name="radius" value="2" /></effect>
+    <effect id="threshold"><property name="level" value="0.6" /><property name="feather" value="0.1" /></effect>
+    <effect id="posterize"><property name="levels" value="5" /><property name="offset" value="0.1" /></effect>
+    <effect id="rgbsplit"><property name="strength" value="0.5" /><property name="angle" value="90" /></effect>
+    <effect id="scanlines"><property name="spacing" value="8" /><property name="darkness" value="0.5" /></effect>
+    <effect id="temperature"><property name="kelvin" value="3200" /><property name="strength" value="1" /></effect>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let passes = effect_passes_from_scene(&scene, 0);
+        assert_eq!(
+            passes,
+            vec![
+                EffectPass::Sepia { amount: 0.5 },
+                EffectPass::Sharpen {
+                    amount: 1.2,
+                    radius: 2.0
+                },
+                EffectPass::Threshold {
+                    level: 0.6,
+                    feather: 0.1,
+                    invert: false
+                },
+                EffectPass::Posterize {
+                    levels: 5.0,
+                    offset: 0.1
+                },
+                EffectPass::RgbSplit {
+                    offset: 30.0,
+                    angle: std::f32::consts::FRAC_PI_2
+                },
+                EffectPass::Scanlines {
+                    spacing: 8.0,
+                    darkness: 0.5
+                },
+                EffectPass::Temperature {
+                    tint: (6500.0f32 - 3200.0) / 6500.0
+                },
+            ],
             "{passes:?}"
         );
     }
