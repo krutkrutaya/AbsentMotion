@@ -1,8 +1,10 @@
 use am_core::{parse_color, EffectCatalog, Layer, ProjectStore, Scene};
 use am_render::{export_frames, ExportFormat, ExportSettings, FrameSource, HybridRenderer};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 struct McpFrameSource<'a> {
     renderer: &'a HybridRenderer,
@@ -27,6 +29,7 @@ pub struct McpServer {
     base_dir: PathBuf,
     catalog: Option<EffectCatalog>,
     renderer: HybridRenderer,
+    history: Mutex<HashMap<String, Vec<Scene>>>,
 }
 
 impl McpServer {
@@ -36,6 +39,7 @@ impl McpServer {
             base_dir,
             catalog,
             renderer: HybridRenderer::new(true),
+            history: Mutex::new(HashMap::new()),
         }
     }
 
@@ -50,6 +54,17 @@ impl McpServer {
             base_dir,
             catalog,
             renderer,
+            history: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn remember(&self, project: &str, scene: &Scene) {
+        if let Ok(mut history) = self.history.lock() {
+            let stack = history.entry(project.to_string()).or_default();
+            stack.push(scene.clone());
+            if stack.len() > 50 {
+                stack.remove(0);
+            }
         }
     }
 
@@ -97,6 +112,29 @@ impl McpServer {
     }
 
     fn call_tool(&self, name: &str, args: &Value) -> Result<String, String> {
+        let mutating = matches!(
+            name,
+            "add_shape"
+                | "set_layer_hidden"
+                | "set_layer_visible"
+                | "set_layer"
+                | "delete_layer"
+                | "duplicate_layer"
+                | "add_effect"
+                | "set_effect"
+                | "remove_effect"
+                | "add_marker"
+                | "set_keyframe"
+                | "delete_keyframes"
+                | "split_layer"
+        );
+        if mutating {
+            if let Some(project) = args.get("project").and_then(Value::as_str) {
+                if let Ok(scene) = self.store.load(project) {
+                    self.remember(project, &scene);
+                }
+            }
+        }
         match name {
             "list_projects" => {
                 let list = self.store.list();
@@ -282,6 +320,72 @@ impl McpServer {
                 }
                 self.store.save(id, &scene)?;
                 Ok(json!({ "layer": layer, "effect": effect, "property": property, "value": text }).to_string())
+            }
+            "set_keyframe" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let property = required_str(args, "property")?;
+                let time = args.get("time").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let value = args.get("value").cloned().unwrap_or(Value::Null);
+                let text = match value {
+                    Value::String(s) => s,
+                    other => other.to_string(),
+                };
+                let mut scene = self.store.load(id)?;
+                if !scene.set_keyframe(layer_id, property, time, &text) {
+                    return Err(format!("layer {layer_id} not found"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(
+                    json!({ "layer": layer_id, "property": property, "time": time, "value": text })
+                        .to_string(),
+                )
+            }
+            "delete_keyframes" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let property = args.get("property").and_then(Value::as_str);
+                let mut scene = self.store.load(id)?;
+                if !scene.delete_keyframes(layer_id, property) {
+                    return Err(format!("no keyframes removed on layer {layer_id}"));
+                }
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": layer_id, "property": property }).to_string())
+            }
+            "split_layer" => {
+                let id = required_str(args, "project")?;
+                let layer_id = args
+                    .get("layer")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "layer must be an integer".to_string())?;
+                let time = args.get("time").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let mut scene = self.store.load(id)?;
+                let new_id = scene
+                    .split_layer(layer_id, time)
+                    .ok_or_else(|| format!("cannot split layer {layer_id} at {time}ms"))?;
+                self.store.save(id, &scene)?;
+                Ok(json!({ "layer": new_id, "source": layer_id, "time": time }).to_string())
+            }
+            "undo" => {
+                let id = required_str(args, "project")?;
+                let previous = {
+                    let mut history = self
+                        .history
+                        .lock()
+                        .map_err(|_| "history lock poisoned".to_string())?;
+                    history.get_mut(id).and_then(|stack| stack.pop())
+                };
+                let Some(scene) = previous else {
+                    return Err(format!("nothing to undo for project {id}"));
+                };
+                self.store.save(id, &scene)?;
+                Ok(json!({ "project": id, "restored": true }).to_string())
             }
             "set_layer_visible" => {
                 let id = required_str(args, "project")?;
@@ -589,6 +693,26 @@ fn tool_list() -> Value {
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "effect": { "type": "string" }, "property": { "type": "string" }, "value": {} }, "required": ["project", "layer", "effect", "property", "value"], "additionalProperties": false }
         },
         {
+            "name": "set_keyframe",
+            "description": "Set a property value at a time and make it a keyframe.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "property": { "type": "string" }, "time": { "type": "integer" }, "value": {} }, "required": ["project", "layer", "property", "time", "value"], "additionalProperties": false }
+        },
+        {
+            "name": "delete_keyframes",
+            "description": "Remove the keyframes of one property, or of every property of the layer.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "property": { "type": "string" } }, "required": ["project", "layer"], "additionalProperties": false }
+        },
+        {
+            "name": "split_layer",
+            "description": "Cut a layer in two at a time.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "time": { "type": "integer" } }, "required": ["project", "layer", "time"], "additionalProperties": false }
+        },
+        {
+            "name": "undo",
+            "description": "Undo the last change this server made to a project.",
+            "inputSchema": { "type": "object", "properties": { "project": { "type": "string" } }, "required": ["project"], "additionalProperties": false }
+        },
+        {
             "name": "set_layer_visible",
             "description": "Show or hide a layer. Without visible, the current state is flipped.",
             "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "layer": { "type": "integer" }, "visible": { "type": "boolean" } }, "required": ["project", "layer"], "additionalProperties": false }
@@ -764,5 +888,67 @@ mod tests {
             .unwrap();
         assert_eq!(exported["result"]["isError"], false, "{exported}");
         assert!(gif_out.is_file());
+    }
+
+    #[test]
+    fn keyframes_split_and_undo_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let server = server(dir.path(), base);
+        let created = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "create_project", "arguments": { "id": "kf", "title": "KF", "width": 100, "height": 100, "totalTime": 1000 } } }))
+            .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let added = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "add_shape", "arguments": { "project": "kf", "label": "Moving", "width": 20, "height": 20, "x": 10, "y": 20 } } }))
+            .unwrap();
+        let added_value: Value =
+            serde_json::from_str(added["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let layer_id = added_value["layer"].as_i64().unwrap();
+        for (id, time, value) in [(3, 0, "10,20,0"), (4, 500, "110,20,0")] {
+            let result = server
+                .handle(&json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": "set_keyframe", "arguments": { "project": "kf", "layer": layer_id, "property": "location", "time": time, "value": value } } }))
+                .unwrap();
+            assert_eq!(result["result"]["isError"], false, "{result}");
+        }
+        let scene = server.store.load("kf").unwrap();
+        let node = scene.layer_node(layer_id).unwrap().clone();
+        let layer = am_core::Layer::new(&node, 250, scene.fps() as i64);
+        let location = layer.location();
+        assert!(
+            (location[0] - 60.0).abs() < 1.0,
+            "keyframed location: {location:?}"
+        );
+        let deleted = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "delete_keyframes", "arguments": { "project": "kf", "layer": layer_id, "property": "location" } } }))
+            .unwrap();
+        assert_eq!(deleted["result"]["isError"], false, "{deleted}");
+        let scene = server.store.load("kf").unwrap();
+        let node = scene.layer_node(layer_id).unwrap().clone();
+        let layer = am_core::Layer::new(&node, 250, scene.fps() as i64);
+        assert_eq!(layer.location(), [0.0, 0.0, 0.0]);
+        let split = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": "split_layer", "arguments": { "project": "kf", "layer": layer_id, "time": 250 } } }))
+            .unwrap();
+        assert_eq!(split["result"]["isError"], false, "{split}");
+        let split_value: Value =
+            serde_json::from_str(split["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let new_id = split_value["layer"].as_i64().unwrap();
+        let scene = server.store.load("kf").unwrap();
+        assert!(scene.layer_node(new_id).is_some());
+        let original = scene.layer_node(layer_id).unwrap();
+        assert_eq!(original.get("endTime"), Some("249"));
+        let second = scene.layer_node(new_id).unwrap();
+        assert_eq!(second.get("startTime"), Some("250"));
+        let undone = server
+            .handle(&json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "undo", "arguments": { "project": "kf" } } }))
+            .unwrap();
+        assert_eq!(undone["result"]["isError"], false, "{undone}");
+        let scene = server.store.load("kf").unwrap();
+        assert!(scene.layer_node(new_id).is_none());
+        assert_eq!(
+            scene.layer_node(layer_id).unwrap().get("endTime"),
+            Some("1000")
+        );
     }
 }

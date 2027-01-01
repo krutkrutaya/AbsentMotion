@@ -45,6 +45,18 @@ pub enum EffectPass {
         saturation: f32,
         vignette: f32,
     },
+    Chromatic {
+        offset: f32,
+    },
+    Pixelate {
+        size: f32,
+    },
+    Hue {
+        degrees: f32,
+    },
+    Invert {
+        amount: f32,
+    },
 }
 
 pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> {
@@ -129,6 +141,69 @@ pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> 
                         saturation: 1.0,
                         vignette,
                     });
+                }
+                "hueshift" | "absent.hueshift" => {
+                    let degrees = layer.effect_prop(effect, "hue", 0.0);
+                    if degrees.abs() > 0.01 {
+                        passes.push(EffectPass::Hue { degrees });
+                    }
+                }
+                "huesaturation" | "absent.huesaturation" => {
+                    let degrees = layer.effect_prop(effect, "hue", 0.0);
+                    if degrees.abs() > 0.01 {
+                        passes.push(EffectPass::Hue { degrees });
+                    }
+                    let saturation =
+                        (1.0 + layer.effect_prop(effect, "saturation", 0.0)).clamp(0.0, 4.0);
+                    if (saturation - 1.0).abs() > 0.001 {
+                        passes.push(EffectPass::Grade {
+                            brightness: 1.0,
+                            contrast: 1.0,
+                            saturation,
+                            vignette: 0.0,
+                        });
+                    }
+                }
+                "invert" | "absent.invert" => {
+                    let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
+                    if amount > 0.001 {
+                        passes.push(EffectPass::Invert { amount });
+                    }
+                }
+                "pixelate" | "absent.pixelate" => {
+                    let size = layer
+                        .effect_prop_text(effect, "blockSize")
+                        .or_else(|| layer.effect_prop_text(effect, "cellSize"))
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(20.0)
+                        .clamp(1.0, 256.0);
+                    if size > 1.01 {
+                        passes.push(EffectPass::Pixelate { size });
+                    }
+                }
+                "mosaic" | "absent.mosaic" => {
+                    let size = layer
+                        .effect_prop_text(effect, "cellSize")
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(20.0)
+                        .clamp(1.0, 256.0);
+                    if size > 1.01 {
+                        passes.push(EffectPass::Pixelate { size });
+                    }
+                }
+                "chromaticzoomblur"
+                | "absent.chromaticzoomblur"
+                | "chromaticaberration"
+                | "absent.chromaticaberration" => {
+                    let amount = layer
+                        .effect_prop_text(effect, "aberration")
+                        .or_else(|| layer.effect_prop_text(effect, "amount"))
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    let offset = (amount * 20.0).clamp(0.0, 96.0);
+                    if offset > 0.05 {
+                        passes.push(EffectPass::Chromatic { offset });
+                    }
                 }
                 _ => {}
             }
@@ -238,12 +313,70 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+const CHROMATIC_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let offset = u.data[1].x;
+    let size = max(u.data[3].xy, vec2<f32>(1.0));
+    let shift = vec2<f32>(offset / size.x, 0.0);
+    let r = sample_at(in.uv + shift).r;
+    let g = sample_at(in.uv).g;
+    let b = sample_at(in.uv - shift).b;
+    let a = sample_at(in.uv).a;
+    return vec4<f32>(r, g, b, a);
+}
+"#;
+
+const PIXELATE_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let block = max(u.data[1].x, 1.0);
+    let size = max(u.data[3].xy, vec2<f32>(1.0));
+    let cell = floor(in.uv * size / block);
+    let sample_uv = (cell * block + vec2<f32>(block * 0.5)) / size;
+    return sample_at(sample_uv);
+}
+"#;
+
+const HUE_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let angle = u.data[1].x;
+    let cs = cos(angle);
+    let sn = sin(angle);
+    let y = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    let i = 0.596 * c.r - 0.274 * c.g - 0.322 * c.b;
+    let q = 0.211 * c.r - 0.523 * c.g + 0.312 * c.b;
+    let ni = i * cs - q * sn;
+    let nq = i * sn + q * cs;
+    let r = y + 0.956 * ni + 0.621 * nq;
+    let g = y - 0.272 * ni - 0.647 * nq;
+    let b = y - 1.106 * ni + 1.703 * nq;
+    return vec4<f32>(clamp(vec3<f32>(r, g, b), vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
+}
+"#;
+
+const INVERT_FRAG: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let c = sample_at(in.uv);
+    let amount = clamp(u.data[1].x, 0.0, 1.0);
+    let rgb = mix(c.rgb, vec3<f32>(1.0) - c.rgb, amount);
+    return vec4<f32>(rgb, c.a);
+}
+"#;
+
 pub struct WgpuCanvas {
     device: wgpu::Device,
     queue: wgpu::Queue,
     grade_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     glow_pipeline: wgpu::RenderPipeline,
+    chromatic_pipeline: wgpu::RenderPipeline,
+    pixelate_pipeline: wgpu::RenderPipeline,
+    hue_pipeline: wgpu::RenderPipeline,
+    invert_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
@@ -327,6 +460,30 @@ impl WgpuCanvas {
             "am-glow-pipeline",
             &format!("{COMMON_WGSL}\n{GLOW_FRAG}"),
         );
+        let chromatic_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-chromatic-pipeline",
+            &format!("{COMMON_WGSL}\n{CHROMATIC_FRAG}"),
+        );
+        let pixelate_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-pixelate-pipeline",
+            &format!("{COMMON_WGSL}\n{PIXELATE_FRAG}"),
+        );
+        let hue_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-hue-pipeline",
+            &format!("{COMMON_WGSL}\n{HUE_FRAG}"),
+        );
+        let invert_pipeline = make_pipeline(
+            &device,
+            &pipeline_layout,
+            "am-invert-pipeline",
+            &format!("{COMMON_WGSL}\n{INVERT_FRAG}"),
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("am-canvas-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -343,6 +500,10 @@ impl WgpuCanvas {
             grade_pipeline,
             blur_pipeline,
             glow_pipeline,
+            chromatic_pipeline,
+            pixelate_pipeline,
+            hue_pipeline,
+            invert_pipeline,
             bind_group_layout,
             sampler,
         })
@@ -479,6 +640,66 @@ impl WgpuCanvas {
                         },
                     ));
                 }
+                EffectPass::Chromatic { offset } => {
+                    if *offset > 0.05 {
+                        gpu_passes.push((
+                            3,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*offset, 0.0, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Pixelate { size } => {
+                    if *size > 1.01 {
+                        gpu_passes.push((
+                            4,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [*size, 0.0, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Hue { degrees } => {
+                    if degrees.abs() > 0.01 {
+                        gpu_passes.push((
+                            5,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [degrees.to_radians(), 0.0, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
+                EffectPass::Invert { amount } => {
+                    if *amount > 0.001 {
+                        gpu_passes.push((
+                            6,
+                            Uniforms {
+                                data: [
+                                    [1.0, 1.0, 1.0, 0.0],
+                                    [amount.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+                                    [0.0; 4],
+                                    [width as f32, height as f32, 0.0, 0.0],
+                                ],
+                            },
+                        ));
+                    }
+                }
             }
         }
         if gpu_passes.is_empty() {
@@ -520,7 +741,11 @@ impl WgpuCanvas {
             let pipeline = match kind {
                 0 => &self.grade_pipeline,
                 1 => &self.blur_pipeline,
-                _ => &self.glow_pipeline,
+                2 => &self.glow_pipeline,
+                3 => &self.chromatic_pipeline,
+                4 => &self.pixelate_pipeline,
+                5 => &self.hue_pipeline,
+                _ => &self.invert_pipeline,
             };
             let mut encoder = self
                 .device
@@ -823,6 +1048,138 @@ mod tests {
                 .filter(|p| matches!(p, EffectPass::Blur { .. }))
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn pixelate_effect_makes_uniform_blocks() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(8, 8);
+        for y in 0..8 {
+            for x in 0..8 {
+                input.set_pixel(x, y, [x as u8 * 30, y as u8 * 30, 10, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(&input, &[EffectPass::Pixelate { size: 4.0 }])
+            .unwrap();
+        let a = out.pixel(0, 0);
+        let b = out.pixel(3, 3);
+        assert_eq!(a, b, "pixels inside a pixelate block should match");
+        let c = out.pixel(4, 4);
+        assert_ne!(a, c, "different pixelate blocks should differ");
+    }
+
+    #[test]
+    fn invert_effect_flips_colors() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                input.set_pixel(x, y, [10, 20, 30, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(&input, &[EffectPass::Invert { amount: 1.0 }])
+            .unwrap();
+        let p = out.pixel(1, 1);
+        assert!((p[0] as i32 - 245).abs() <= 2, "{p:?}");
+        assert!((p[1] as i32 - 235).abs() <= 2, "{p:?}");
+        assert!((p[2] as i32 - 225).abs() <= 2, "{p:?}");
+        assert_eq!(p[3], 255);
+        let half = canvas
+            .apply_effect_chain(&input, &[EffectPass::Invert { amount: 0.5 }])
+            .unwrap();
+        let h = half.pixel(1, 1);
+        assert!(h[0] > 100 && h[0] < 155, "{h:?}");
+    }
+
+    #[test]
+    fn chromatic_effect_separates_color_channels() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(32, 8);
+        for y in 0..8 {
+            for x in 0..32 {
+                let inside = (12..20).contains(&x);
+                input.set_pixel(
+                    x,
+                    y,
+                    if inside {
+                        [255, 255, 255, 255]
+                    } else {
+                        [0, 0, 0, 255]
+                    },
+                );
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(&input, &[EffectPass::Chromatic { offset: 4.0 }])
+            .unwrap();
+        let edge = out.pixel(21, 4);
+        assert!(
+            (edge[0] as i32 - edge[2] as i32).abs() > 50,
+            "channels should split at the edge: {edge:?}"
+        );
+        let inside = out.pixel(16, 4);
+        assert!(
+            inside[1] > 200,
+            "green channel of the bar stays bright: {inside:?}"
+        );
+    }
+
+    #[test]
+    fn hue_effect_rotates_colors() {
+        let Some(canvas) = canvas() else { return };
+        let mut input = FrameBuffer::new(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                input.set_pixel(x, y, [255, 0, 0, 255]);
+            }
+        }
+        let out = canvas
+            .apply_effect_chain(&input, &[EffectPass::Hue { degrees: 120.0 }])
+            .unwrap();
+        let p = out.pixel(1, 1);
+        let diff = (p[0] as i32 - 255).abs() + p[1] as i32 + p[2] as i32;
+        assert!(
+            diff > 80,
+            "hue rotation should change red noticeably: {p:?}"
+        );
+        assert_eq!(p[3], 255);
+    }
+
+    #[test]
+    fn extra_scene_effects_map_to_gpu_passes() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="FX2" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <fillColor value="#ffff0000" />
+    <effect id="pixelate"><property name="blockSize" value="12" /></effect>
+    <effect id="hueshift"><property name="hue" value="90" /></effect>
+    <effect id="invert"><property name="amount" value="0.5" /></effect>
+    <effect id="chromaticzoomblur"><property name="aberration" value="1" /></effect>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let passes = effect_passes_from_scene(&scene, 0);
+        assert!(
+            passes.contains(&EffectPass::Pixelate { size: 12.0 }),
+            "{passes:?}"
+        );
+        assert!(
+            passes.contains(&EffectPass::Hue { degrees: 90.0 }),
+            "{passes:?}"
+        );
+        assert!(
+            passes.contains(&EffectPass::Invert { amount: 0.5 }),
+            "{passes:?}"
+        );
+        assert!(
+            passes
+                .iter()
+                .any(|p| matches!(p, EffectPass::Chromatic { offset } if *offset > 10.0)),
+            "{passes:?}"
         );
     }
 }

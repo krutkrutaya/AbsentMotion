@@ -734,6 +734,192 @@ impl Scene {
         true
     }
 
+    pub fn set_keyframe(&mut self, layer_id: i64, target: &str, time_ms: i32, value: &str) -> bool {
+        let Some(node) = self.layer_node(layer_id).cloned() else {
+            return false;
+        };
+        let start = node
+            .get("startTime")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0);
+        let end = node
+            .get("endTime")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0)
+            .max(start);
+        let length = (end - start).max(1.0);
+        let t = (time_ms as f32 - start) / length;
+        let transform_names = [
+            "location", "pivot", "scale", "rotation", "skew", "tilt", "opacity",
+        ];
+        let is_transform = transform_names.contains(&target);
+        let (mut parent, mut child) = if is_transform {
+            let transform = node
+                .child("transform")
+                .cloned()
+                .unwrap_or_else(|| XmlNode::new("transform"));
+            let child = transform
+                .child(target)
+                .cloned()
+                .unwrap_or_else(|| XmlNode::new(target));
+            (transform, child)
+        } else {
+            let property = node
+                .children_named("property")
+                .find(|p| p.get("name") == Some(target))
+                .cloned()
+                .unwrap_or_else(|| {
+                    let kind = if value.starts_with('#') {
+                        "color"
+                    } else if value.contains(',') {
+                        if value.matches(',').count() >= 2 {
+                            "vec3"
+                        } else {
+                            "vec2"
+                        }
+                    } else {
+                        "float"
+                    };
+                    XmlNode::new("property").with_attrs([("name", target), ("type", kind)])
+                });
+            (property.clone(), property)
+        };
+        let mut keys: Vec<XmlNode> = child.children_named("kf").cloned().collect();
+        keys.retain(|key| {
+            key.get("t")
+                .and_then(|v| v.parse::<f32>().ok())
+                .map(|old| (old - t).abs() > 1e-4)
+                .unwrap_or(true)
+        });
+        keys.push(
+            XmlNode::new("kf").with_attrs([("t", format!("{t:.6}")), ("v", value.to_string())]),
+        );
+        keys.sort_by(|a, b| {
+            let ta = a
+                .get("t")
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            let tb = b
+                .get("t")
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            ta.partial_cmp(&tb).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut children: Vec<XmlNode> = child
+            .children
+            .iter()
+            .filter(|c| c.name != "kf")
+            .cloned()
+            .collect();
+        children.extend(keys);
+        child = child.with("value", None);
+        child.children = children;
+        let mut updated = node;
+        if is_transform {
+            parent = parent.with_child(target, Some(child));
+            updated = updated.with_child("transform", Some(parent));
+        } else {
+            let property_index = updated
+                .children
+                .iter()
+                .position(|c| c.name == "property" && c.get("name") == Some(target));
+            match property_index {
+                Some(index) => updated.children[index] = child,
+                None => updated.children.push(child),
+            }
+        }
+        if let Some(slot) = self.layer_node_mut(layer_id) {
+            *slot = updated;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn delete_keyframes(&mut self, layer_id: i64, target: Option<&str>) -> bool {
+        fn strip(node: &mut XmlNode) {
+            let before = node.children.len();
+            node.children.retain(|c| c.name != "kf");
+            if node.children.len() != before {
+                node.text.clear();
+            }
+            for child in &mut node.children {
+                strip(child);
+            }
+        }
+        let Some(node) = self.layer_node(layer_id).cloned() else {
+            return false;
+        };
+        let mut updated = node;
+        let mut changed = false;
+        if let Some(target) = target {
+            if let Some(transform) = updated.child("transform").cloned() {
+                let mut transform = transform;
+                if let Some(element) = transform.child(target).cloned() {
+                    let mut element = element;
+                    let before = element.children.len();
+                    element.children.retain(|c| c.name != "kf");
+                    changed = element.children.len() != before;
+                    transform = transform.with_child(target, Some(element));
+                    updated = updated.with_child("transform", Some(transform));
+                }
+            }
+            if !changed {
+                let index = updated
+                    .children
+                    .iter()
+                    .position(|c| c.name == "property" && c.get("name") == Some(target));
+                if let Some(index) = index {
+                    let before = updated.children[index].children.len();
+                    updated.children[index].children.retain(|c| c.name != "kf");
+                    changed = updated.children[index].children.len() != before;
+                }
+            }
+        } else {
+            strip(&mut updated);
+            changed = !self
+                .layer_node(layer_id)
+                .map(|old| old == &updated)
+                .unwrap_or(false);
+        }
+        if !changed {
+            return false;
+        }
+        if let Some(slot) = self.layer_node_mut(layer_id) {
+            *slot = updated;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn split_layer(&mut self, layer_id: i64, time_ms: i32) -> Option<i64> {
+        let index = self.node.children.iter().position(|c| {
+            LAYER_TAGS.contains(&c.name.as_str())
+                && c.get("id").and_then(|v| v.parse::<i64>().ok()) == Some(layer_id)
+        })?;
+        let node = self.node.children[index].clone();
+        let start = node
+            .get("startTime")
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(0);
+        let end = node
+            .get("endTime")
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(start);
+        if time_ms <= start || time_ms >= end {
+            return None;
+        }
+        let new_id = self.next_id();
+        let first = node.with("endTime", Some(&(time_ms - 1).to_string()));
+        let second = node
+            .with("id", Some(&new_id.to_string()))
+            .with("startTime", Some(&time_ms.to_string()));
+        self.node.children[index] = first;
+        self.node.children.insert(index + 1, second);
+        Some(new_id)
+    }
+
     pub fn summary(&self) -> Value {
         let layers: Vec<Value> = self
             .layers_at(0)
