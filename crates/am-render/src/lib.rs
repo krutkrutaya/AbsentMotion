@@ -8,7 +8,9 @@ pub mod wgpu_renderer;
 
 pub use export::{export_frames, ExportFormat, ExportResult, ExportSettings, FrameSource};
 pub use skia_renderer::{render_scene_skia, render_scene_skia_with_base, SkiaRenderOptions};
-pub use wgpu_renderer::{effect_passes_from_scene, EffectPass, ShaderParams, WgpuCanvas};
+pub use wgpu_renderer::{
+    effect_passes_for_layer, effect_passes_from_scene, EffectPass, ShaderParams, WgpuCanvas,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameBuffer {
@@ -113,12 +115,120 @@ impl HybridRenderer {
         height: u32,
         base_dir: Option<&Path>,
     ) -> Result<FrameBuffer, String> {
-        let frame = render_scene_skia_with_base(scene, time_ms, width, height, base_dir)?;
-        let passes = effect_passes_from_scene(scene, time_ms);
-        match &self.canvas {
-            Some(canvas) if !passes.is_empty() => canvas.apply_effect_chain(&frame, &passes),
-            Some(canvas) => canvas.apply(&frame, &self.params),
-            None => Ok(frame),
+        let Some(canvas) = &self.canvas else {
+            return render_scene_skia_with_base(scene, time_ms, width, height, base_dir);
+        };
+        let base_options = skia_renderer::SkiaRenderOptions {
+            base_dir: base_dir.map(|p| p.to_path_buf()),
+            ..Default::default()
+        };
+        // Collect per-layer effect chains for top-level layers active at this time.
+        let layers = scene.layers_at(time_ms);
+        let mut plans: Vec<(i64, Vec<EffectPass>)> = Vec::new();
+        for layer in &layers {
+            if !layer.active_at(time_ms) || layer.hidden() {
+                continue;
+            }
+            let passes = effect_passes_for_layer(layer);
+            if !passes.is_empty() {
+                plans.push((layer.id(), passes));
+            }
+        }
+        if plans.is_empty() {
+            let frame = render_scene_skia_with_base(scene, time_ms, width, height, base_dir)?;
+            return canvas.apply(&frame, &self.params);
+        }
+        let effect_ids: Vec<i64> = plans.iter().map(|(id, _)| *id).collect();
+        let mut acc: Option<FrameBuffer> = None;
+        let mut segment: Vec<i64> = Vec::new();
+        let flush = |segment: &mut Vec<i64>, acc: &mut Option<FrameBuffer>| -> Result<(), String> {
+            if segment.is_empty() {
+                return Ok(());
+            }
+            let transparent = acc.is_some();
+            let options = skia_renderer::SkiaRenderOptions {
+                only_layers: Some(std::mem::take(segment)),
+                transparent_bg: transparent,
+                ..base_options.clone()
+            };
+            let frame = skia_renderer::render_scene_skia_with_options(
+                scene, time_ms, width, height, &options,
+            )?;
+            match acc {
+                None => *acc = Some(frame),
+                Some(existing) => composite_over(existing, &frame),
+            }
+            Ok(())
+        };
+        for layer in &layers {
+            if effect_ids.contains(&layer.id()) {
+                flush(&mut segment, &mut acc)?;
+                if acc.is_none() {
+                    // First segment is an effect layer: paint the scene background first.
+                    let bg_options = skia_renderer::SkiaRenderOptions {
+                        only_layers: Some(Vec::new()),
+                        ..base_options.clone()
+                    };
+                    acc = Some(skia_renderer::render_scene_skia_with_options(
+                        scene,
+                        time_ms,
+                        width,
+                        height,
+                        &bg_options,
+                    )?);
+                }
+                let layer_options = skia_renderer::SkiaRenderOptions {
+                    only_layers: Some(vec![layer.id()]),
+                    transparent_bg: true,
+                    ..base_options.clone()
+                };
+                let layer_frame = skia_renderer::render_scene_skia_with_options(
+                    scene,
+                    time_ms,
+                    width,
+                    height,
+                    &layer_options,
+                )?;
+                let passes = plans
+                    .iter()
+                    .find(|(id, _)| *id == layer.id())
+                    .map(|(_, p)| p.clone())
+                    .unwrap_or_default();
+                let processed = canvas.apply_effect_chain(&layer_frame, &passes)?;
+                composite_over(acc.as_mut().unwrap(), &processed);
+            } else {
+                segment.push(layer.id());
+            }
+        }
+        flush(&mut segment, &mut acc)?;
+        let mut result = acc.ok_or_else(|| "no layers rendered".to_string())?;
+        // Apply the global grading params on top when they are non-default.
+        if self.params != ShaderParams::default() {
+            result = canvas.apply(&result, &self.params)?;
+        }
+        Ok(result)
+    }
+}
+
+/// Alpha-composite `top` over `dst` (both premultiplied RGBA, same dimensions).
+fn composite_over(dst: &mut FrameBuffer, top: &FrameBuffer) {
+    if dst.width != top.width || dst.height != top.height {
+        return;
+    }
+    for i in (0..dst.rgba.len()).step_by(4) {
+        let sa = top.rgba[i + 3] as u32;
+        if sa == 0 {
+            continue;
+        }
+        if sa == 255 {
+            dst.rgba[i..i + 4].copy_from_slice(&top.rgba[i..i + 4]);
+            continue;
+        }
+        let inv = 255 - sa;
+        for c in 0..4 {
+            let s = top.rgba[i + c] as u32;
+            let d = dst.rgba[i + c] as u32;
+            dst.rgba[i + c] = (s + (d * inv + 127) / 255).min(255) as u8;
         }
     }
 }
@@ -909,5 +1019,109 @@ mod tests {
         );
         let erased = frame.pixel(50, 50);
         assert!(erased[1] < 40, "eraser should clear the fill: {erased:?}");
+    }
+
+    #[test]
+    fn only_layer_ids_renders_a_subset_of_layers() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Subset" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Red" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="25,25,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="40,40" />
+  </shape>
+  <shape id="2" label="Green" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="75,75,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="size" type="vec2" value="40,40" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let options = SkiaRenderOptions {
+            only_layers: Some(vec![2]),
+            transparent_bg: true,
+            ..Default::default()
+        };
+        let frame =
+            skia_renderer::render_scene_skia_with_options(&scene, 0, 100, 100, &options).unwrap();
+        let green = frame.pixel(75, 75);
+        assert!(
+            green[1] > 180,
+            "selected layer should render green: {green:?}"
+        );
+        let red = frame.pixel(25, 25);
+        assert!(
+            red[3] < 10 || red[0] < 40,
+            "unselected red layer should be absent: {red:?}"
+        );
+        assert!(
+            red[3] < 10,
+            "unselected pixel should be transparent: {red:?}"
+        );
+    }
+
+    #[test]
+    fn transparent_bg_keeps_alpha_zero_outside_layers() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Alpha" width="100" height="100" bgcolor="#ff0000ff" totalTime="1000" fps="30">
+  <shape id="1" label="Red" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="20,20" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let options = SkiaRenderOptions {
+            transparent_bg: true,
+            ..Default::default()
+        };
+        let frame =
+            skia_renderer::render_scene_skia_with_options(&scene, 0, 100, 100, &options).unwrap();
+        assert_eq!(
+            frame.pixel(2, 2)[3],
+            0,
+            "background outside the layer must be transparent"
+        );
+        assert!(
+            frame.pixel(50, 50)[0] > 180,
+            "the layer itself should still draw"
+        );
+    }
+
+    #[test]
+    fn hybrid_renderer_applies_effect_only_to_the_effected_layer() {
+        let renderer = HybridRenderer::new(true);
+        if !renderer.has_gpu() {
+            return;
+        }
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="PerLayer" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Plain" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="25,25,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="size" type="vec2" value="30,30" />
+  </shape>
+  <shape id="2" label="Inverted" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="75,75,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="size" type="vec2" value="30,30" />
+    <effect id="invert"><property name="amount" value="1" /></effect>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = renderer.render(&scene, 0, 100, 100, None).unwrap();
+        let plain = frame.pixel(25, 25);
+        assert!(
+            plain[1] > 180 && plain[0] < 60,
+            "plain layer must stay green: {plain:?}"
+        );
+        let inverted = frame.pixel(75, 75);
+        assert!(
+            inverted[0] < 60 && inverted[1] > 180 && inverted[2] > 180,
+            "inverted layer should turn cyan: {inverted:?}"
+        );
     }
 }

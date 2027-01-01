@@ -86,73 +86,97 @@ pub enum EffectPass {
     },
 }
 
-pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> {
+pub fn effect_passes_for_layer(layer: &am_core::Layer) -> Vec<EffectPass> {
     let mut passes = Vec::new();
-    for layer in scene.layers_at(time_ms) {
-        if !layer.active_at(time_ms) || layer.hidden() {
+    if matches!(layer.kind(), "audio" | "camera" | "light" | "nullobj") {
+        return passes;
+    }
+    for effect in layer.effects() {
+        if effect.get("hidden") == Some("true") {
             continue;
         }
-        if matches!(layer.kind(), "audio" | "camera" | "light" | "nullobj") {
-            continue;
-        }
-        for effect in layer.effects() {
-            if effect.get("hidden") == Some("true") {
-                continue;
+        let id = effect.get("id").unwrap_or("");
+        match id {
+            "blur"
+            | "absent.blur"
+            | "boxblur"
+            | "absent.boxblur"
+            | "gaussianblur"
+            | "absent.gaussianblur" => {
+                let strength = layer.effect_prop(effect, "strength", 10.0).max(0.0);
+                let radius = (strength * 0.25).clamp(0.0, 96.0);
+                if radius > 0.05 {
+                    passes.push(EffectPass::Blur { radius });
+                }
             }
-            let id = effect.get("id").unwrap_or("");
-            match id {
-                "blur"
-                | "absent.blur"
-                | "boxblur"
-                | "absent.boxblur"
-                | "gaussianblur"
-                | "absent.gaussianblur" => {
-                    let strength = layer.effect_prop(effect, "strength", 10.0).max(0.0);
-                    let radius = (strength * 0.25).clamp(0.0, 96.0);
-                    if radius > 0.05 {
-                        passes.push(EffectPass::Blur { radius });
-                    }
-                }
-                "softglow" | "absent.softglow" | "glow" | "absent.glow" | "deepglow"
-                | "lightglow" => {
-                    let blur = layer
-                        .effect_prop_text(effect, "blur")
-                        .or_else(|| layer.effect_prop_text(effect, "radius"))
-                        .or_else(|| layer.effect_prop_text(effect, "diffusion"))
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(20.0);
-                    let strength = layer
-                        .effect_prop_text(effect, "intensity")
-                        .or_else(|| layer.effect_prop_text(effect, "strength"))
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(0.6)
-                        .clamp(0.0, 4.0);
-                    let threshold = layer
-                        .effect_prop(effect, "threshold", 0.35)
-                        .clamp(0.0, 0.99);
-                    let radius = (blur * 0.25).clamp(0.0, 96.0);
-                    if strength > 0.01 && radius > 0.05 {
-                        passes.push(EffectPass::Glow {
-                            radius,
-                            strength,
-                            threshold,
-                        });
-                    }
-                }
-                "brightnesscontrast" | "absent.brightnesscontrast" => {
-                    let brightness = 1.0 + layer.effect_prop(effect, "brightness", 0.1);
-                    let contrast =
-                        (1.0 + layer.effect_prop(effect, "contrast", 0.3)).clamp(0.0, 8.0);
-                    passes.push(EffectPass::Grade {
-                        brightness,
-                        contrast,
-                        saturation: 1.0,
-                        vignette: 0.0,
+            "softglow" | "absent.softglow" | "glow" | "absent.glow" | "deepglow" | "lightglow" => {
+                let blur = layer
+                    .effect_prop_text(effect, "blur")
+                    .or_else(|| layer.effect_prop_text(effect, "radius"))
+                    .or_else(|| layer.effect_prop_text(effect, "diffusion"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(20.0);
+                let strength = layer
+                    .effect_prop_text(effect, "intensity")
+                    .or_else(|| layer.effect_prop_text(effect, "strength"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.6)
+                    .clamp(0.0, 4.0);
+                let threshold = layer
+                    .effect_prop(effect, "threshold", 0.35)
+                    .clamp(0.0, 0.99);
+                let radius = (blur * 0.25).clamp(0.0, 96.0);
+                if strength > 0.01 && radius > 0.05 {
+                    passes.push(EffectPass::Glow {
+                        radius,
+                        strength,
+                        threshold,
                     });
                 }
-                "saturationvibrance" | "absent.saturationvibrance" => {
-                    let saturation =
-                        (1.0 + layer.effect_prop(effect, "saturation", 0.0)).clamp(0.0, 4.0);
+            }
+            "brightnesscontrast" | "absent.brightnesscontrast" => {
+                let brightness = 1.0 + layer.effect_prop(effect, "brightness", 0.1);
+                let contrast = (1.0 + layer.effect_prop(effect, "contrast", 0.3)).clamp(0.0, 8.0);
+                passes.push(EffectPass::Grade {
+                    brightness,
+                    contrast,
+                    saturation: 1.0,
+                    vignette: 0.0,
+                });
+            }
+            "saturationvibrance" | "absent.saturationvibrance" => {
+                let saturation =
+                    (1.0 + layer.effect_prop(effect, "saturation", 0.0)).clamp(0.0, 4.0);
+                passes.push(EffectPass::Grade {
+                    brightness: 1.0,
+                    contrast: 1.0,
+                    saturation,
+                    vignette: 0.0,
+                });
+            }
+            "vignette" | "absent.vignette" => {
+                let vignette = layer.effect_prop(effect, "strength", 0.8).clamp(0.0, 1.0);
+                passes.push(EffectPass::Grade {
+                    brightness: 1.0,
+                    contrast: 1.0,
+                    saturation: 1.0,
+                    vignette,
+                });
+            }
+            "hueshift" | "absent.hueshift" => {
+                let degrees = layer.effect_prop(effect, "hue", 0.0);
+                if degrees.abs() > 0.01 {
+                    passes.push(EffectPass::Hue { degrees });
+                }
+            }
+            "huesaturation" | "absent.huesaturation" => {
+                let degrees = layer.effect_prop(effect, "hue", 0.0);
+                if degrees.abs() > 0.01 {
+                    passes.push(EffectPass::Hue { degrees });
+                }
+                let saturation =
+                    (1.0 + layer.effect_prop(effect, "saturation", 0.0)).clamp(0.0, 4.0);
+                if (saturation - 1.0).abs() > 0.001 {
                     passes.push(EffectPass::Grade {
                         brightness: 1.0,
                         contrast: 1.0,
@@ -160,156 +184,136 @@ pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> 
                         vignette: 0.0,
                     });
                 }
-                "vignette" | "absent.vignette" => {
-                    let vignette = layer.effect_prop(effect, "strength", 0.8).clamp(0.0, 1.0);
-                    passes.push(EffectPass::Grade {
-                        brightness: 1.0,
-                        contrast: 1.0,
-                        saturation: 1.0,
-                        vignette,
-                    });
-                }
-                "hueshift" | "absent.hueshift" => {
-                    let degrees = layer.effect_prop(effect, "hue", 0.0);
-                    if degrees.abs() > 0.01 {
-                        passes.push(EffectPass::Hue { degrees });
-                    }
-                }
-                "huesaturation" | "absent.huesaturation" => {
-                    let degrees = layer.effect_prop(effect, "hue", 0.0);
-                    if degrees.abs() > 0.01 {
-                        passes.push(EffectPass::Hue { degrees });
-                    }
-                    let saturation =
-                        (1.0 + layer.effect_prop(effect, "saturation", 0.0)).clamp(0.0, 4.0);
-                    if (saturation - 1.0).abs() > 0.001 {
-                        passes.push(EffectPass::Grade {
-                            brightness: 1.0,
-                            contrast: 1.0,
-                            saturation,
-                            vignette: 0.0,
-                        });
-                    }
-                }
-                "invert" | "absent.invert" => {
-                    let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
-                    if amount > 0.001 {
-                        passes.push(EffectPass::Invert { amount });
-                    }
-                }
-                "pixelate" | "absent.pixelate" => {
-                    let size = layer
-                        .effect_prop_text(effect, "blockSize")
-                        .or_else(|| layer.effect_prop_text(effect, "cellSize"))
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(20.0)
-                        .clamp(1.0, 256.0);
-                    if size > 1.01 {
-                        passes.push(EffectPass::Pixelate { size });
-                    }
-                }
-                "mosaic" | "absent.mosaic" => {
-                    let size = layer
-                        .effect_prop_text(effect, "cellSize")
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(20.0)
-                        .clamp(1.0, 256.0);
-                    if size > 1.01 {
-                        passes.push(EffectPass::Pixelate { size });
-                    }
-                }
-                "chromaticzoomblur"
-                | "absent.chromaticzoomblur"
-                | "chromaticaberration"
-                | "absent.chromaticaberration" => {
-                    let amount = layer
-                        .effect_prop_text(effect, "aberration")
-                        .or_else(|| layer.effect_prop_text(effect, "amount"))
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(0.0);
-                    let offset = (amount * 20.0).clamp(0.0, 96.0);
-                    if offset > 0.05 {
-                        passes.push(EffectPass::Chromatic { offset });
-                    }
-                }
-                "sepia" | "absent.sepia" => {
-                    let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
-                    if amount > 0.001 {
-                        passes.push(EffectPass::Sepia { amount });
-                    }
-                }
-                "sharpen" | "absent.sharpen" => {
-                    let amount = layer
-                        .effect_prop_text(effect, "sharpness")
-                        .or_else(|| layer.effect_prop_text(effect, "amount"))
-                        .and_then(|v| v.parse::<f32>().ok())
-                        .unwrap_or(1.0)
-                        .clamp(0.0, 4.0);
-                    let radius = layer.effect_prop(effect, "radius", 1.0).clamp(0.5, 16.0);
-                    if amount > 0.01 {
-                        passes.push(EffectPass::Sharpen { amount, radius });
-                    }
-                }
-                "unsharpmask" | "absent.unsharpmask" => {
-                    let amount = layer.effect_prop(effect, "amount", 0.5).clamp(0.0, 4.0);
-                    let radius =
-                        (layer.effect_prop(effect, "blurRadius", 0.02) * 200.0).clamp(1.0, 32.0);
-                    if amount > 0.01 {
-                        passes.push(EffectPass::Sharpen { amount, radius });
-                    }
-                }
-                "threshold" | "absent.threshold" => {
-                    let level = layer.effect_prop(effect, "level", 0.4).clamp(0.0, 1.0);
-                    let feather = layer.effect_prop(effect, "feather", 0.0).clamp(0.0, 1.0);
-                    let invert = layer.prop_text("invert").as_deref() == Some("true");
-                    passes.push(EffectPass::Threshold {
-                        level,
-                        feather,
-                        invert,
-                    });
-                }
-                "posterize" | "absent.posterize" => {
-                    let levels = layer.effect_prop(effect, "levels", 10.0).clamp(2.0, 64.0);
-                    let offset = layer.effect_prop(effect, "offset", 0.0).clamp(0.0, 1.0);
-                    passes.push(EffectPass::Posterize { levels, offset });
-                }
-                "rgbsplit" | "absent.rgbsplit" => {
-                    let strength = layer.effect_prop(effect, "strength", 0.15).clamp(0.0, 2.0);
-                    let offset = (strength * 60.0).clamp(0.0, 96.0);
-                    let angle = layer.effect_prop(effect, "angle", 0.0).to_radians();
-                    if offset > 0.05 {
-                        passes.push(EffectPass::RgbSplit { offset, angle });
-                    }
-                }
-                "scanlines" | "absent.scanlines" => {
-                    let spacing = layer.effect_prop(effect, "spacing", 6.0).max(1.0);
-                    let darkness = layer.effect_prop(effect, "darkness", 0.4).clamp(0.0, 1.0);
-                    if darkness > 0.001 {
-                        passes.push(EffectPass::Scanlines { spacing, darkness });
-                    }
-                }
-                "temperature" | "absent.temperature" => {
-                    let kelvin = layer.effect_prop(effect, "kelvin", 6500.0).max(1000.0);
-                    let strength = layer.effect_prop(effect, "strength", 1.0).clamp(0.0, 2.0);
-                    let tint = ((6500.0 - kelvin) / 6500.0).clamp(-1.0, 1.0) * strength;
-                    if tint.abs() > 0.001 {
-                        passes.push(EffectPass::Temperature { tint });
-                    }
-                }
-                "exposure" | "absent.exposure" => {
-                    let stops = layer.effect_prop(effect, "stops", 0.7).clamp(-8.0, 8.0);
-                    let offset = layer.effect_prop(effect, "offset", 0.0);
-                    let brightness = (2.0f32.powf(stops) + offset).clamp(0.0, 16.0);
-                    passes.push(EffectPass::Grade {
-                        brightness,
-                        contrast: 1.0,
-                        saturation: 1.0,
-                        vignette: 0.0,
-                    });
-                }
-                _ => {}
             }
+            "invert" | "absent.invert" => {
+                let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
+                if amount > 0.001 {
+                    passes.push(EffectPass::Invert { amount });
+                }
+            }
+            "pixelate" | "absent.pixelate" => {
+                let size = layer
+                    .effect_prop_text(effect, "blockSize")
+                    .or_else(|| layer.effect_prop_text(effect, "cellSize"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(20.0)
+                    .clamp(1.0, 256.0);
+                if size > 1.01 {
+                    passes.push(EffectPass::Pixelate { size });
+                }
+            }
+            "mosaic" | "absent.mosaic" => {
+                let size = layer
+                    .effect_prop_text(effect, "cellSize")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(20.0)
+                    .clamp(1.0, 256.0);
+                if size > 1.01 {
+                    passes.push(EffectPass::Pixelate { size });
+                }
+            }
+            "chromaticzoomblur"
+            | "absent.chromaticzoomblur"
+            | "chromaticaberration"
+            | "absent.chromaticaberration" => {
+                let amount = layer
+                    .effect_prop_text(effect, "aberration")
+                    .or_else(|| layer.effect_prop_text(effect, "amount"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                let offset = (amount * 20.0).clamp(0.0, 96.0);
+                if offset > 0.05 {
+                    passes.push(EffectPass::Chromatic { offset });
+                }
+            }
+            "sepia" | "absent.sepia" => {
+                let amount = layer.effect_prop(effect, "amount", 1.0).clamp(0.0, 1.0);
+                if amount > 0.001 {
+                    passes.push(EffectPass::Sepia { amount });
+                }
+            }
+            "sharpen" | "absent.sharpen" => {
+                let amount = layer
+                    .effect_prop_text(effect, "sharpness")
+                    .or_else(|| layer.effect_prop_text(effect, "amount"))
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 4.0);
+                let radius = layer.effect_prop(effect, "radius", 1.0).clamp(0.5, 16.0);
+                if amount > 0.01 {
+                    passes.push(EffectPass::Sharpen { amount, radius });
+                }
+            }
+            "unsharpmask" | "absent.unsharpmask" => {
+                let amount = layer.effect_prop(effect, "amount", 0.5).clamp(0.0, 4.0);
+                let radius =
+                    (layer.effect_prop(effect, "blurRadius", 0.02) * 200.0).clamp(1.0, 32.0);
+                if amount > 0.01 {
+                    passes.push(EffectPass::Sharpen { amount, radius });
+                }
+            }
+            "threshold" | "absent.threshold" => {
+                let level = layer.effect_prop(effect, "level", 0.4).clamp(0.0, 1.0);
+                let feather = layer.effect_prop(effect, "feather", 0.0).clamp(0.0, 1.0);
+                let invert = layer.prop_text("invert").as_deref() == Some("true");
+                passes.push(EffectPass::Threshold {
+                    level,
+                    feather,
+                    invert,
+                });
+            }
+            "posterize" | "absent.posterize" => {
+                let levels = layer.effect_prop(effect, "levels", 10.0).clamp(2.0, 64.0);
+                let offset = layer.effect_prop(effect, "offset", 0.0).clamp(0.0, 1.0);
+                passes.push(EffectPass::Posterize { levels, offset });
+            }
+            "rgbsplit" | "absent.rgbsplit" => {
+                let strength = layer.effect_prop(effect, "strength", 0.15).clamp(0.0, 2.0);
+                let offset = (strength * 60.0).clamp(0.0, 96.0);
+                let angle = layer.effect_prop(effect, "angle", 0.0).to_radians();
+                if offset > 0.05 {
+                    passes.push(EffectPass::RgbSplit { offset, angle });
+                }
+            }
+            "scanlines" | "absent.scanlines" => {
+                let spacing = layer.effect_prop(effect, "spacing", 6.0).max(1.0);
+                let darkness = layer.effect_prop(effect, "darkness", 0.4).clamp(0.0, 1.0);
+                if darkness > 0.001 {
+                    passes.push(EffectPass::Scanlines { spacing, darkness });
+                }
+            }
+            "temperature" | "absent.temperature" => {
+                let kelvin = layer.effect_prop(effect, "kelvin", 6500.0).max(1000.0);
+                let strength = layer.effect_prop(effect, "strength", 1.0).clamp(0.0, 2.0);
+                let tint = ((6500.0 - kelvin) / 6500.0).clamp(-1.0, 1.0) * strength;
+                if tint.abs() > 0.001 {
+                    passes.push(EffectPass::Temperature { tint });
+                }
+            }
+            "exposure" | "absent.exposure" => {
+                let stops = layer.effect_prop(effect, "stops", 0.7).clamp(-8.0, 8.0);
+                let offset = layer.effect_prop(effect, "offset", 0.0);
+                let brightness = (2.0f32.powf(stops) + offset).clamp(0.0, 16.0);
+                passes.push(EffectPass::Grade {
+                    brightness,
+                    contrast: 1.0,
+                    saturation: 1.0,
+                    vignette: 0.0,
+                });
+            }
+            _ => {}
         }
+    }
+    passes
+}
+
+pub fn effect_passes_from_scene(scene: &Scene, time_ms: i32) -> Vec<EffectPass> {
+    let mut passes = Vec::new();
+    for layer in scene.layers_at(time_ms) {
+        if !layer.active_at(time_ms) || layer.hidden() {
+            continue;
+        }
+        passes.extend(effect_passes_for_layer(&layer));
     }
     passes
 }

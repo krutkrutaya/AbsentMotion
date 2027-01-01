@@ -10,6 +10,10 @@ use std::path::Path;
 pub struct SkiaRenderOptions {
     pub base_dir: Option<std::path::PathBuf>,
     pub draw_text: bool,
+    /// When set, only layers whose id is in this list are drawn (top-level).
+    pub only_layers: Option<Vec<i64>>,
+    /// Clear the surface with transparent instead of the scene background.
+    pub transparent_bg: bool,
 }
 
 impl Default for SkiaRenderOptions {
@@ -17,6 +21,8 @@ impl Default for SkiaRenderOptions {
         Self {
             base_dir: None,
             draw_text: true,
+            only_layers: None,
+            transparent_bg: false,
         }
     }
 }
@@ -45,7 +51,7 @@ pub fn render_scene_skia_with_base(
 ) -> Result<FrameBuffer, String> {
     let options = SkiaRenderOptions {
         base_dir: base_dir.map(|p| p.to_path_buf()),
-        draw_text: true,
+        ..SkiaRenderOptions::default()
     };
     render_scene_skia_with_options(scene, time_ms, width, height, &options)
 }
@@ -66,9 +72,13 @@ pub fn render_scene_skia_with_options(
     let height = height.max(1);
     let mut surface = surface_for(width, height)?;
     let canvas = surface.canvas();
-    let bg = scene.bg_color();
-    let (ba, br, bgc, bb) = am_core::color::argb_channels(bg);
-    canvas.clear(Color::from_argb(ba, br, bgc, bb));
+    if options.transparent_bg {
+        canvas.clear(Color::TRANSPARENT);
+    } else {
+        let bg = scene.bg_color();
+        let (ba, br, bgc, bb) = am_core::color::argb_channels(bg);
+        canvas.clear(Color::from_argb(ba, br, bgc, bb));
+    }
 
     let scene_w = scene.width().max(1) as f32;
     let scene_h = scene.height().max(1) as f32;
@@ -120,9 +130,27 @@ fn render_layers(
 ) {
     let mut index = 0;
     while index < layers.len() {
+        if depth == 0 {
+            if let Some(only) = &options.only_layers {
+                if !only.contains(&layers[index].id()) {
+                    index += 1;
+                    continue;
+                }
+            }
+        }
         let mut end = index + 1;
         while end < layers.len() && layers[end].is_clipping_mask() {
             end += 1;
+        }
+        if depth == 0 {
+            if let Some(only) = &options.only_layers {
+                // Keep clipping-mask attachments with the base only if they are selected too;
+                // otherwise keep the whole stack when the base is selected.
+                if !only.contains(&layers[index].id()) {
+                    index = end;
+                    continue;
+                }
+            }
         }
         if end > index + 1 && !layers[index].is_clipping_mask() {
             draw_clipped_stack(canvas, layers, index, end, time_ms, options, depth);
