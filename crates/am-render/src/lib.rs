@@ -404,4 +404,149 @@ mod tests {
             "masked layer should not show outside the base shape: {outside:?}"
         );
     }
+
+    #[test]
+    fn text_layer_renders_in_its_fill_color() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Text" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="Hello" startTime="0" endTime="1000" fillType="color" size="48" align="center">
+    <transform><location value="100,50,0" /></transform>
+    <fillColor value="#ffff00ff" />
+    <content>HHHH</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 100).unwrap();
+        let mut colored = 0;
+        for y in 0..100 {
+            for x in 0..200 {
+                let p = frame.pixel(x, y);
+                if p[0] > 100 && p[2] > 100 {
+                    colored += 1;
+                }
+            }
+        }
+        assert!(
+            colored > 20,
+            "text should paint magenta pixels, got {colored}"
+        );
+    }
+
+    #[test]
+    fn text_layer_supports_gradient_fill() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Text" width="220" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="Grad" startTime="0" endTime="1000" fillType="gradient" size="56" align="center">
+    <transform><location value="110,50,0" /></transform>
+    <gradient type="linear" startColor="#ffff0000" endColor="#ff0000ff" start="0,0.5" end="1,0.5" />
+    <content>WWWWWWWW</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 220, 100).unwrap();
+        let mut left_red = 0usize;
+        let mut right_blue = 0usize;
+        for y in 0..100 {
+            for x in 0..220 {
+                let p = frame.pixel(x, y);
+                if p[0] > 100 && p[2] < 80 {
+                    if x < 70 {
+                        left_red += 1;
+                    }
+                }
+                if p[2] > 100 && p[0] < 80 {
+                    if x > 150 {
+                        right_blue += 1;
+                    }
+                }
+            }
+        }
+        assert!(left_red > 5, "left side should be reddish: {left_red}");
+        assert!(right_blue > 5, "right side should be bluish: {right_blue}");
+    }
+
+    #[test]
+    fn text_layer_wraps_and_aligns_lines() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Wrap" width="120" height="240" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="Para" startTime="0" endTime="1000" fillType="color" size="24" wrapWidth="100" align="left">
+    <transform><location value="60,120,0" /></transform>
+    <fillColor value="#ffffffff" />
+    <content>word word word word word word word word</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 120, 240).unwrap();
+        let mut rows = 0usize;
+        let mut row_empty = true;
+        for y in 0..240 {
+            let mut row_has_ink = false;
+            for x in 0..120 {
+                let p = frame.pixel(x, y);
+                if p[0] > 100 && p[1] > 100 && p[2] > 100 {
+                    row_has_ink = true;
+                }
+            }
+            if row_has_ink && row_empty {
+                rows += 1;
+                row_empty = false;
+            } else if !row_has_ink {
+                row_empty = true;
+            }
+        }
+        assert!(
+            rows >= 3,
+            "wrapped text should occupy multiple lines, got {rows}"
+        );
+        let first_line_left = (0..60).any(|x| {
+            (100..180).any(|y| {
+                let p = frame.pixel(x, y);
+                p[0] > 100 && p[1] > 100 && p[2] > 100
+            })
+        });
+        assert!(
+            first_line_left,
+            "left-aligned text should start at the left edge"
+        );
+    }
+
+    #[test]
+    fn text_layer_shadow_and_border_are_drawn() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Border" width="200" height="120" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="B" startTime="0" endTime="1000" fillType="color" size="60" align="center">
+    <transform><location value="100,60,0" /></transform>
+    <fillColor value="#ff0000ff" />
+    <border direction="outside"><color value="#ffffffff" /><size value="4" /></border>
+    <shadow direction="outside"><color value="#ff00ff00" /><opacity value="0.8" /><size value="12" /></shadow>
+    <content>OO</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 120).unwrap();
+        let mut white = 0usize;
+        let mut green = 0usize;
+        let mut blue = 0usize;
+        for y in 0..120 {
+            for x in 0..200 {
+                let p = frame.pixel(x, y);
+                if p[0] > 180 && p[1] > 180 && p[2] > 180 {
+                    white += 1;
+                }
+                if p[1] > 80 && p[0] < 80 && p[2] < 80 {
+                    green += 1;
+                }
+                if p[2] > 100 && p[0] < 80 && p[1] < 80 {
+                    blue += 1;
+                }
+            }
+        }
+        assert!(blue > 20, "fill should show blue glyph interior: {blue}");
+        assert!(white > 10, "outside border should be white: {white}");
+        assert!(green > 10, "shadow should add green pixels: {green}");
+    }
 }

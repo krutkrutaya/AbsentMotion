@@ -2,7 +2,7 @@ use crate::FrameBuffer;
 use am_core::{Layer, Scene};
 use skia_safe::{
     canvas::SrcRectConstraint, surfaces, BlendMode, Color, Data, FilterMode, Image, MipmapMode,
-    Paint, PaintStyle, RRect, Rect, SamplingOptions, Surface,
+    Paint, PaintStyle, Point, RRect, Rect, SamplingOptions, Shader, Surface, TileMode,
 };
 use std::path::Path;
 
@@ -531,36 +531,306 @@ fn load_video_image(rel: &str, base_dir: Option<&Path>, time_ms: i32) -> Option<
     Image::from_encoded(Data::new_copy(&png))
 }
 
+fn resolve_typeface(font_family: &str, font_attr: Option<&str>) -> Option<skia_safe::Typeface> {
+    let mgr = skia_safe::FontMgr::default();
+    let style = skia_safe::FontStyle::default();
+    let weight = font_attr
+        .and_then(|v| v.split('&').find_map(|part| part.strip_prefix("weight=")))
+        .and_then(|v| v.parse::<i32>().ok());
+    let italic = font_attr.map(|v| v.contains("italic=1")).unwrap_or(false);
+    let style = match (weight, italic) {
+        (Some(w), true) => skia_safe::FontStyle::new(
+            w.clamp(100, 900).into(),
+            skia_safe::font_style::Width::NORMAL,
+            skia_safe::font_style::Slant::Italic,
+        ),
+        (Some(w), false) => skia_safe::FontStyle::new(
+            w.clamp(100, 900).into(),
+            skia_safe::font_style::Width::NORMAL,
+            skia_safe::font_style::Slant::Upright,
+        ),
+        (None, true) => skia_safe::FontStyle::new(
+            400.into(),
+            skia_safe::font_style::Width::NORMAL,
+            skia_safe::font_style::Slant::Italic,
+        ),
+        (None, false) => style,
+    };
+    let families: Vec<&str> = vec![font_family, "Arial", "Segoe UI", "Verdana", "DejaVu Sans"];
+    for family in families {
+        if let Some(typeface) = mgr.match_family_style(family, style.clone()) {
+            return Some(typeface);
+        }
+        if let Some(typeface) = mgr.match_family_style(family, skia_safe::FontStyle::default()) {
+            return Some(typeface);
+        }
+    }
+    mgr.legacy_make_typeface(None, style.clone())
+}
+
 fn draw_text_layer(
     canvas: &skia_safe::Canvas,
     layer: &Layer,
     opacity: f32,
     blend: Option<BlendMode>,
 ) {
-    let text = layer.prop_text("text").unwrap_or_else(|| layer.label());
+    let text = layer
+        .prop_text("text")
+        .or_else(|| {
+            layer.node.child("content").and_then(|c| {
+                if c.text.is_empty() {
+                    None
+                } else {
+                    Some(c.text.clone())
+                }
+            })
+        })
+        .unwrap_or_else(|| layer.label());
     if text.is_empty() {
         return;
     }
     let size = layer
-        .prop("fontSize")
-        .and_then(|v| v.first().copied())
+        .node
+        .get("size")
+        .and_then(|v| v.parse::<f32>().ok())
+        .or_else(|| layer.prop("fontSize").and_then(|v| v.first().copied()))
         .unwrap_or(48.0)
         .max(4.0);
-    let Some(typeface) = skia_safe::FontMgr::default()
-        .match_family_style("sans-serif", skia_safe::FontStyle::default())
-    else {
+    let wrap_width = layer
+        .node
+        .get("wrapWidth")
+        .and_then(|v| v.parse::<f32>().ok())
+        .or_else(|| layer.prop("wrapWidth").and_then(|v| v.first().copied()))
+        .unwrap_or(0.0);
+    let align = layer.node.get("align").unwrap_or("center");
+    let family_owned = layer.prop_text("fontFamily");
+    let font_family = layer
+        .node
+        .get("font")
+        .and_then(|v| v.split('?').next())
+        .or(family_owned.as_deref())
+        .unwrap_or("sans-serif");
+    let Some(typeface) = resolve_typeface(font_family, layer.node.get("font")) else {
         return;
     };
     let font = skia_safe::Font::from_typeface(typeface, size);
+
+    let lines: Vec<String> = if wrap_width > 0.0 {
+        wrap_text(&text, &font, wrap_width)
+    } else {
+        text.split('\n').map(str::to_string).collect()
+    };
+
+    let line_height = size * 1.2;
+    let total_height = lines.len() as f32 * line_height;
+    let start_y = -(total_height * 0.5) + size * 0.3;
+
+    let wrap_w = if wrap_width > 0.0 {
+        wrap_width
+    } else {
+        lines
+            .iter()
+            .map(|l| font.measure_str(l, None).0)
+            .fold(0.0, f32::max)
+    };
+
+    draw_text_shadow_and_border(
+        canvas, layer, &lines, opacity, blend, &font, size, wrap_w, align, start_y,
+    );
+
+    for (i, line) in lines.iter().enumerate() {
+        let y = start_y + i as f32 * line_height;
+        let (x_offset, paint) =
+            create_text_paint(layer, opacity, blend, line, &font, align, wrap_w);
+        canvas.draw_str(line, (x_offset, y), &font, &paint);
+    }
+}
+
+fn wrap_text(text: &str, font: &skia_safe::Font, max_width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let test = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            let width = font.measure_str(&test, None).0;
+            if width <= max_width || current.is_empty() {
+                current = test;
+            } else {
+                lines.push(current);
+                current = word.to_string();
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        } else {
+            lines.push(String::new());
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn align_offset(align: &str, line_width: f32, wrap_w: f32) -> f32 {
+    match align {
+        "left" | "justify" => -wrap_w * 0.5,
+        "right" => wrap_w * 0.5 - line_width,
+        _ => -line_width * 0.5,
+    }
+}
+
+fn create_text_paint(
+    layer: &Layer,
+    opacity: f32,
+    blend: Option<BlendMode>,
+    line: &str,
+    font: &skia_safe::Font,
+    align: &str,
+    wrap_w: f32,
+) -> (f32, Paint) {
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     if let Some(blend) = blend {
         paint.set_blend_mode(blend);
     }
-    let (a, r, g, b) = am_core::color::argb_channels(layer.fill_color());
+    let line_width = font.measure_str(line, None).0;
+    if layer.fill_type() == "gradient" {
+        if let Some(grad) = layer.node.child("gradient") {
+            let start = grad.get("start").and_then(parse_vec2).unwrap_or([0.0, 0.5]);
+            let end = grad.get("end").and_then(parse_vec2).unwrap_or([1.0, 0.5]);
+            let sc = parse_hex_color(grad.get("startColor").unwrap_or("#ffffffff"))
+                .unwrap_or(0xFFFF_FFFF);
+            let ec =
+                parse_hex_color(grad.get("endColor").unwrap_or("#ffffffff")).unwrap_or(0xFFFF_FFFF);
+            let c1 = tinted(sc, opacity);
+            let c2 = tinted(ec, opacity);
+            let w = wrap_w.max(line_width);
+            let p0 = Point::new(-w * 0.5 + w * start[0], -w * 0.5 + w * start[1]);
+            let p1 = Point::new(-w * 0.5 + w * end[0], -w * 0.5 + w * end[1]);
+            let colors = [c1, c2];
+            if let Some(shader) =
+                Shader::linear_gradient((p0, p1), &colors[..], None, TileMode::Clamp, None, None)
+            {
+                paint.set_shader(shader);
+            }
+        }
+    }
+    if paint.shader().is_none() {
+        paint.set_color(tinted(layer.fill_color(), opacity));
+    }
+    let x_offset = align_offset(align, line_width, wrap_w);
+    (x_offset, paint)
+}
+
+fn draw_text_shadow_and_border(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    lines: &[String],
+    opacity: f32,
+    blend: Option<BlendMode>,
+    font: &skia_safe::Font,
+    size: f32,
+    wrap_w: f32,
+    align: &str,
+    start_y: f32,
+) {
+    let border = layer.node.child("border");
+    let shadow = layer.node.child("shadow");
+    if border.is_none() && shadow.is_none() {
+        return;
+    }
+    let line_height = size * 1.2;
+    for (i, line) in lines.iter().enumerate() {
+        let y = start_y + i as f32 * line_height;
+        let line_width = font.measure_str(line, None).0;
+        let x = align_offset(align, line_width, wrap_w);
+        if let Some(shadow) = shadow {
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            if let Some(blend) = blend {
+                paint.set_blend_mode(blend);
+            }
+            let color_str = shadow
+                .child("color")
+                .and_then(|c| c.get("value"))
+                .unwrap_or("#ff000000");
+            let shadow_color = parse_hex_color(color_str).unwrap_or(0xFF00_0000);
+            let opacity_val = shadow
+                .child("opacity")
+                .and_then(|o| o.get("value"))
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(1.0);
+            paint.set_color(tinted(shadow_color, opacity * opacity_val));
+            let blur = shadow
+                .child("size")
+                .and_then(|s| s.get("value"))
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(8.0);
+            if blur > 0.0 {
+                paint.set_mask_filter(skia_safe::MaskFilter::blur(
+                    skia_safe::BlurStyle::Normal,
+                    blur * 0.5,
+                    None,
+                ));
+            }
+            canvas.draw_str(line, (x, y + blur * 0.25), font, &paint);
+        }
+        if let Some(border) = border {
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            if let Some(blend) = blend {
+                paint.set_blend_mode(blend);
+            }
+            paint.set_style(PaintStyle::Stroke);
+            let color_str = border
+                .child("color")
+                .and_then(|c| c.get("value"))
+                .unwrap_or("#ffffffff");
+            let border_color = parse_hex_color(color_str).unwrap_or(0xFFFF_FFFF);
+            paint.set_color(tinted(border_color, opacity));
+            let thickness = border
+                .child("size")
+                .and_then(|s| s.get("value"))
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(4.0);
+            paint.set_stroke_width(thickness);
+            if border.get("direction") == Some("inside") {
+                paint.set_stroke_width(thickness * -1.0);
+            }
+            canvas.draw_str(line, (x, y), font, &paint);
+        }
+    }
+}
+
+fn tinted(argb: u32, opacity: f32) -> Color {
+    let (a, r, g, b) = am_core::color::argb_channels(argb);
     let alpha = ((opacity * (a as f32 / 255.0)) * 255.0)
         .round()
         .clamp(0.0, 255.0) as u8;
-    paint.set_color(Color::from_argb(alpha, r, g, b));
-    canvas.draw_str(&text, (-size * 0.5, size * 0.3), &font, &paint);
+    Color::from_argb(alpha, r, g, b)
+}
+
+fn parse_vec2(s: &str) -> Option<[f32; 2]> {
+    let parts: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    if parts.len() == 2 {
+        Some([parts[0], parts[1]])
+    } else {
+        None
+    }
+}
+
+fn parse_hex_color(s: &str) -> Option<u32> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() == 8 {
+        u32::from_str_radix(s, 16).ok()
+    } else if s.len() == 6 {
+        u32::from_str_radix(s, 16).ok().map(|v| (v << 8) | 0xFF)
+    } else {
+        None
+    }
 }
