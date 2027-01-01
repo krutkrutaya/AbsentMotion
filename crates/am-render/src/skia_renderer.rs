@@ -376,6 +376,7 @@ fn draw_layer_content(
         return;
     }
 
+    let blend = blend.or_else(|| layer.node.get("blending").and_then(blend_mode_from_name));
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     paint.set_style(PaintStyle::Fill);
@@ -414,13 +415,10 @@ fn draw_layer_content(
                 "stretch" => rect,
                 _ => fill_rect(rect, iw, ih),
             };
+            let clip = shape_path(layer, shape, w, h, rect);
             canvas.save();
-            clip_shape(canvas, shape, rect);
-            let (a, r, g, b) = am_core::color::argb_channels(layer.fill_color());
-            let alpha = ((opacity * (a as f32 / 255.0)) * 255.0)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            paint.set_color(Color::from_argb(alpha, r, g, b));
+            canvas.clip_path(&clip, None, true);
+            paint.set_color(tinted(layer.fill_color(), opacity));
             let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
             canvas.draw_image_rect_with_sampling_options(
                 &image,
@@ -434,48 +432,478 @@ fn draw_layer_content(
         }
     }
 
-    let (a, r, g, b) = am_core::color::argb_channels(layer.fill_color());
-    let alpha = ((opacity * (a as f32 / 255.0)) * 255.0)
-        .round()
-        .clamp(0.0, 255.0) as u8;
-    paint.set_color(Color::from_argb(alpha, r, g, b));
-    match shape {
-        "circle" | "oval" | "ellipse" => {
-            canvas.draw_oval(rect, &paint);
-        }
-        "roundrect" | "roundedrect" | "round_rect" => {
-            let radius = layer
-                .prop("cornerRadius")
-                .and_then(|v| v.first().copied())
-                .unwrap_or(w.min(h) * 0.15);
-            let rrect = RRect::new_rect_xy(rect, radius, radius);
-            canvas.draw_rrect(rrect, &paint);
-        }
-        "triangle" => {
-            let mut builder = skia_safe::PathBuilder::new();
-            builder.move_to((0.0, -h * 0.5));
-            builder.line_to((w * 0.5, h * 0.5));
-            builder.line_to((-w * 0.5, h * 0.5));
-            builder.close();
-            let path = builder.detach();
+    let path = shape_path(layer, shape, w, h, rect);
+    draw_shape_shadow(canvas, layer, &path, opacity, blend);
+    if layer.fill_type() != "none" {
+        if let Some(shader) = shape_gradient_shader(layer, rect, opacity) {
+            paint.set_shader(shader);
+            canvas.draw_path(&path, &paint);
+        } else {
+            paint.set_color(tinted(layer.fill_color(), opacity));
             canvas.draw_path(&path, &paint);
         }
-        _ => {
-            canvas.draw_rect(rect, &paint);
-        }
+    }
+    draw_shape_stroke(canvas, layer, &path, opacity, blend);
+}
+
+fn blend_mode_from_name(name: &str) -> Option<BlendMode> {
+    match name {
+        "multiply" => Some(BlendMode::Multiply),
+        "screen" => Some(BlendMode::Screen),
+        "overlay" => Some(BlendMode::Overlay),
+        "darken" => Some(BlendMode::Darken),
+        "lighten" => Some(BlendMode::Lighten),
+        "difference" | "diff" => Some(BlendMode::Difference),
+        "exclusion" => Some(BlendMode::Exclusion),
+        "plus" | "add" => Some(BlendMode::Plus),
+        "hardlight" | "hard-light" => Some(BlendMode::HardLight),
+        "softlight" | "soft-light" => Some(BlendMode::SoftLight),
+        "colordodge" => Some(BlendMode::ColorDodge),
+        "colorburn" => Some(BlendMode::ColorBurn),
+        "hue" => Some(BlendMode::Hue),
+        "saturation" => Some(BlendMode::Saturation),
+        "color" => Some(BlendMode::Color),
+        "luminosity" => Some(BlendMode::Luminosity),
+        "xor" => Some(BlendMode::Xor),
+        _ => None,
     }
 }
 
-fn clip_shape(canvas: &skia_safe::Canvas, shape: &str, rect: Rect) {
+fn vec2_prop(layer: &Layer, name: &str) -> Option<[f32; 2]> {
+    let v = layer.prop(name)?;
+    match v.len() {
+        0 => None,
+        1 => Some([v[0], v[0]]),
+        _ => Some([v[0], v[1]]),
+    }
+}
+
+fn scalar_prop(layer: &Layer, name: &str, default: f32) -> f32 {
+    layer
+        .prop(name)
+        .and_then(|v| v.first().copied())
+        .unwrap_or(default)
+}
+
+fn bool_prop(layer: &Layer, name: &str, default: bool) -> bool {
+    match layer.prop_text(name).as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => default,
+    }
+}
+
+fn polygon_into(builder: &mut skia_safe::PathBuilder, pts: &[[f32; 2]]) {
+    if pts.is_empty() {
+        return;
+    }
+    builder.move_to((pts[0][0], pts[0][1]));
+    for p in &pts[1..] {
+        builder.line_to((p[0], p[1]));
+    }
+    builder.close();
+}
+
+fn arc_points(radius: f32, start_deg: f32, end_deg: f32) -> Vec<[f32; 2]> {
+    let start = start_deg.to_radians();
+    let sweep = (end_deg - start_deg).to_radians();
+    let steps = ((sweep.abs() / (std::f32::consts::PI / 32.0)).ceil() as usize).clamp(4, 256);
+    (0..=steps)
+        .map(|i| {
+            let a = start + sweep * (i as f32 / steps as f32);
+            [radius * a.cos(), radius * a.sin()]
+        })
+        .collect()
+}
+
+fn shape_path(layer: &Layer, shape: &str, w: f32, h: f32, rect: Rect) -> skia_safe::Path {
+    let mut builder = skia_safe::PathBuilder::new();
+    if shape.starts_with("callout") {
+        let radius = scalar_prop(layer, "cornerRadius", w.min(h) * 0.15);
+        let rrect = RRect::new_rect_xy(rect, radius, radius);
+        builder.add_rrect(rrect, skia_safe::PathDirection::CW, None);
+        let tail = vec2_prop(layer, "tail").unwrap_or([0.0, h * 0.5 + 20.0]);
+        let tail_width = scalar_prop(layer, "tailWidth", 40.0);
+        builder.move_to((tail[0] - tail_width * 0.5, h * 0.5));
+        builder.line_to((tail[0], tail[1]));
+        builder.line_to((tail[0] + tail_width * 0.5, h * 0.5));
+        builder.close();
+        return builder.detach();
+    }
     match shape {
         "circle" | "oval" | "ellipse" => {
-            let mut builder = skia_safe::PathBuilder::new();
             builder.add_oval(rect, skia_safe::PathDirection::CW, None);
-            let path = builder.detach();
-            canvas.clip_path(&path, None, true);
+        }
+        "roundrect" | "roundedrect" | "round_rect" => {
+            let radius = scalar_prop(layer, "cornerRadius", w.min(h) * 0.15);
+            let rrect = RRect::new_rect_xy(rect, radius, radius);
+            builder.add_rrect(rrect, skia_safe::PathDirection::CW, None);
+        }
+        "triangle" => match (
+            vec2_prop(layer, "p1"),
+            vec2_prop(layer, "p2"),
+            vec2_prop(layer, "p3"),
+        ) {
+            (Some(p1), Some(p2), Some(p3)) => polygon_into(&mut builder, &[p1, p2, p3]),
+            _ => polygon_into(
+                &mut builder,
+                &[[0.0, -h * 0.5], [w * 0.5, h * 0.5], [-w * 0.5, h * 0.5]],
+            ),
+        },
+        "quad" | "penta" | "hexa" => {
+            let count = match shape {
+                "quad" => 4,
+                "penta" => 5,
+                _ => 6,
+            };
+            let mut pts = Vec::new();
+            for i in 1..=count {
+                if let Some(p) = vec2_prop(layer, &format!("p{i}")) {
+                    pts.push(p);
+                }
+            }
+            if pts.len() >= 3 {
+                polygon_into(&mut builder, &pts);
+            } else {
+                builder.add_oval(rect, skia_safe::PathDirection::CW, None);
+            }
+        }
+        "poly" => {
+            let sides = scalar_prop(layer, "sideCount", 6.0).round().max(3.0) as usize;
+            let radius = scalar_prop(layer, "radius", w.min(h) * 0.5);
+            let offset = scalar_prop(layer, "offsetAngle", 0.0).to_radians();
+            let start = -std::f32::consts::FRAC_PI_2 + offset;
+            let pts: Vec<[f32; 2]> = (0..sides)
+                .map(|i| {
+                    let a = start + i as f32 * std::f32::consts::TAU / sides as f32;
+                    [radius * a.cos(), radius * a.sin()]
+                })
+                .collect();
+            polygon_into(&mut builder, &pts);
+        }
+        "star" | "multifoil" => {
+            let points = scalar_prop(layer, "pointCount", 5.0).round().max(2.0) as usize;
+            let outer = scalar_prop(layer, "outerRadius", w.min(h) * 0.5);
+            let inner = scalar_prop(layer, "innerRadius", outer * 0.5);
+            let offset = scalar_prop(layer, "offsetAngle", 0.0).to_radians();
+            let start = -std::f32::consts::FRAC_PI_2 + offset;
+            let mut pts = Vec::with_capacity(points * 2);
+            for i in 0..points * 2 {
+                let a = start + i as f32 * std::f32::consts::PI / points as f32;
+                let r = if i % 2 == 0 { outer } else { inner };
+                pts.push([r * a.cos(), r * a.sin()]);
+            }
+            polygon_into(&mut builder, &pts);
+        }
+        "plus" => {
+            let stem = scalar_prop(layer, "stemSize", w.min(h) * 0.5);
+            let hw = w * 0.5;
+            let hh = h * 0.5;
+            let s = stem * 0.5;
+            let pts = [
+                [-s, -hh],
+                [s, -hh],
+                [s, -s],
+                [hw, -s],
+                [hw, s],
+                [s, s],
+                [s, hh],
+                [-s, hh],
+                [-s, s],
+                [-hw, s],
+                [-hw, -s],
+                [-s, -s],
+            ];
+            polygon_into(&mut builder, &pts);
+        }
+        "line" => {
+            let p1 = vec2_prop(layer, "p1").unwrap_or([-w * 0.5, h * 0.5]);
+            let p2 = vec2_prop(layer, "p2").unwrap_or([w * 0.5, -h * 0.5]);
+            builder.move_to((p1[0], p1[1]));
+            builder.line_to((p2[0], p2[1]));
+        }
+        "wideline" | "arrow" => {
+            let end = vec2_prop(layer, "end").unwrap_or([w * 0.5, -h * 0.5]);
+            let line_width = scalar_prop(layer, "lineWidth", 20.0);
+            let len = (end[0] * end[0] + end[1] * end[1]).sqrt().max(1e-3);
+            let ux = end[0] / len;
+            let uy = end[1] / len;
+            let nx = -uy * line_width * 0.5;
+            let ny = ux * line_width * 0.5;
+            if shape == "arrow" {
+                let head_width = scalar_prop(layer, "headWidth", line_width * 2.0);
+                let head_length = scalar_prop(layer, "headLength", line_width * 2.5).min(len * 0.9);
+                let sx = end[0] - ux * head_length;
+                let sy = end[1] - uy * head_length;
+                let hn = -uy * head_width * 0.5;
+                let hm = ux * head_width * 0.5;
+                let pts = [
+                    [nx, ny],
+                    [sx + nx, sy + ny],
+                    [sx + hn, sy + hm],
+                    [end[0], end[1]],
+                    [sx - hn, sy - hm],
+                    [sx - nx, sy - ny],
+                    [-nx, -ny],
+                ];
+                polygon_into(&mut builder, &pts);
+            } else {
+                let pts = [
+                    [nx, ny],
+                    [end[0] + nx, end[1] + ny],
+                    [end[0] - nx, end[1] - ny],
+                    [-nx, -ny],
+                ];
+                polygon_into(&mut builder, &pts);
+            }
+        }
+        "arc" => {
+            let start = scalar_prop(layer, "startAngle", 0.0);
+            let end = scalar_prop(layer, "endAngle", 90.0);
+            let radius = scalar_prop(layer, "radius", w.min(h) * 0.5);
+            let pts = arc_points(radius, start, end);
+            polygon_into(&mut builder, &pts);
+            if bool_prop(layer, "closed", false) {
+                builder.move_to((pts[pts.len() - 1][0], pts[pts.len() - 1][1]));
+                builder.line_to((0.0, 0.0));
+                builder.line_to((pts[0][0], pts[0][1]));
+                builder.close();
+            }
+        }
+        "pie" => {
+            let start = scalar_prop(layer, "startAngle", 0.0);
+            let end = scalar_prop(layer, "endAngle", 90.0);
+            let radius = scalar_prop(layer, "radius", w.min(h) * 0.5);
+            let pts = arc_points(radius, start, end);
+            builder.move_to((0.0, 0.0));
+            for p in &pts {
+                builder.line_to((p[0], p[1]));
+            }
+            builder.close();
+        }
+        "moon" => {
+            let radius = scalar_prop(layer, "radius", w.min(h) * 0.5);
+            let offset = scalar_prop(layer, "offset", radius * 0.8);
+            let cut = (offset - radius).max(0.0);
+            if cut <= 0.0 {
+                builder.add_oval(rect, skia_safe::PathDirection::CW, None);
+            } else {
+                let mut outer = arc_points(radius, -90.0, 90.0);
+                let inner_cut = cut.min(radius * 1.8);
+                let chord = (radius * radius - (inner_cut * 0.5) * (inner_cut * 0.5))
+                    .max(0.0)
+                    .sqrt();
+                let inner_r = inner_cut * 0.5;
+                let mut inner = Vec::new();
+                let steps = 24;
+                for i in 0..=steps {
+                    let a = -std::f32::consts::FRAC_PI_2
+                        + std::f32::consts::PI * i as f32 / steps as f32;
+                    inner.push([inner_cut * 0.5 + inner_r * a.cos(), chord * a.sin()]);
+                }
+                outer.extend(inner);
+                polygon_into(&mut builder, &outer);
+            }
+        }
+        "rect" | "" => {
+            polygon_into(
+                &mut builder,
+                &[
+                    [-w * 0.5, -h * 0.5],
+                    [w * 0.5, -h * 0.5],
+                    [w * 0.5, h * 0.5],
+                    [-w * 0.5, h * 0.5],
+                ],
+            );
         }
         _ => {
-            canvas.clip_rect(rect, None, true);
+            polygon_into(
+                &mut builder,
+                &[
+                    [-w * 0.5, -h * 0.5],
+                    [w * 0.5, -h * 0.5],
+                    [w * 0.5, h * 0.5],
+                    [-w * 0.5, h * 0.5],
+                ],
+            );
+        }
+    }
+    builder.detach()
+}
+
+fn node_value(node: &am_core::XmlNode, t: f32) -> Option<String> {
+    am_core::scene::value_at(node, t)
+}
+
+fn node_number_at(node: &am_core::XmlNode, t: f32) -> Option<f32> {
+    node_value(node, t).and_then(|v| v.trim().parse::<f32>().ok())
+}
+
+fn node_color_at(node: &am_core::XmlNode, t: f32) -> Option<u32> {
+    node_value(node, t).and_then(|v| parse_hex_color(&v))
+}
+
+fn shape_gradient_shader(layer: &Layer, rect: Rect, opacity: f32) -> Option<Shader> {
+    if layer.fill_type() != "gradient" {
+        return None;
+    }
+    let grad = layer.node.child("gradient")?;
+    let kind = grad.get("type").unwrap_or("linear");
+    let start_color = grad
+        .get("startColor")
+        .and_then(parse_hex_color)
+        .unwrap_or(0xFFFF_FFFF);
+    let end_color = grad
+        .get("endColor")
+        .and_then(parse_hex_color)
+        .unwrap_or(0xFFFF_FFFF);
+    let colors = [tinted(start_color, opacity), tinted(end_color, opacity)];
+    let start = grad.get("start").and_then(parse_vec2).unwrap_or([0.0, 0.5]);
+    let end = grad.get("end").and_then(parse_vec2).unwrap_or([1.0, 0.5]);
+    let p0 = Point::new(
+        rect.left() + start[0] * rect.width(),
+        rect.top() + start[1] * rect.height(),
+    );
+    let p1 = Point::new(
+        rect.left() + end[0] * rect.width(),
+        rect.top() + end[1] * rect.height(),
+    );
+    match kind {
+        "radial" => {
+            let radius = ((p1.x - p0.x).powi(2) + (p1.y - p0.y).powi(2))
+                .sqrt()
+                .max(1.0);
+            Shader::radial_gradient(
+                (p0.x, p0.y),
+                radius,
+                &colors[..],
+                None,
+                TileMode::Clamp,
+                None,
+                None,
+            )
+        }
+        "sweep" => Shader::sweep_gradient(
+            (p0.x, p0.y),
+            &colors[..],
+            None,
+            TileMode::Clamp,
+            None,
+            None,
+            None,
+        ),
+        _ => Shader::linear_gradient((p0, p1), &colors[..], None, TileMode::Clamp, None, None),
+    }
+}
+
+fn draw_shape_shadow(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    path: &skia_safe::Path,
+    opacity: f32,
+    blend: Option<BlendMode>,
+) {
+    let Some(shadow) = layer.node.child("shadow") else {
+        return;
+    };
+    let color = shadow
+        .child("color")
+        .and_then(|n| node_color_at(n, layer.t))
+        .unwrap_or(0xFF00_0000);
+    let shadow_opacity = shadow
+        .child("opacity")
+        .and_then(|n| node_number_at(n, layer.t))
+        .unwrap_or(1.0);
+    let size = shadow
+        .child("size")
+        .and_then(|n| node_number_at(n, layer.t))
+        .unwrap_or(0.0);
+    let offset = shadow
+        .child("offset")
+        .and_then(|n| node_value(n, layer.t))
+        .and_then(|s| parse_vec2(&s))
+        .unwrap_or([0.0, 0.0]);
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    if let Some(blend) = blend {
+        paint.set_blend_mode(blend);
+    }
+    paint.set_color(tinted(color, opacity * shadow_opacity));
+    if size > 0.0 {
+        if let Some(filter) =
+            skia_safe::MaskFilter::blur(skia_safe::BlurStyle::Normal, size * 0.5, None)
+        {
+            paint.set_mask_filter(filter);
+        }
+    }
+    canvas.save();
+    canvas.translate((offset[0], offset[1]));
+    canvas.draw_path(path, &paint);
+    canvas.restore();
+}
+
+fn draw_shape_stroke(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    path: &skia_safe::Path,
+    opacity: f32,
+    blend: Option<BlendMode>,
+) {
+    let Some(stroke) = layer
+        .node
+        .child("path-stroke")
+        .or_else(|| layer.node.child("border"))
+    else {
+        return;
+    };
+    let color = stroke
+        .child("color")
+        .and_then(|n| node_color_at(n, layer.t))
+        .or_else(|| stroke.get("color").and_then(parse_hex_color))
+        .unwrap_or(0xFFFF_FFFF);
+    let size = stroke
+        .child("size")
+        .and_then(|n| node_number_at(n, layer.t))
+        .or_else(|| stroke.get("size").and_then(|v| v.parse::<f32>().ok()))
+        .unwrap_or(0.0);
+    if size <= 0.0 {
+        return;
+    }
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_style(PaintStyle::Stroke);
+    if let Some(blend) = blend {
+        paint.set_blend_mode(blend);
+    }
+    paint.set_color(tinted(color, opacity));
+    paint.set_stroke_cap(match stroke.get("cap").unwrap_or("butt") {
+        "round" => skia_safe::PaintCap::Round,
+        "square" => skia_safe::PaintCap::Square,
+        _ => skia_safe::PaintCap::Butt,
+    });
+    paint.set_stroke_join(match stroke.get("join").unwrap_or("miter") {
+        "round" => skia_safe::PaintJoin::Round,
+        "bevel" => skia_safe::PaintJoin::Bevel,
+        _ => skia_safe::PaintJoin::Miter,
+    });
+    match stroke.get("direction").unwrap_or("centered") {
+        "inside" => {
+            canvas.save();
+            canvas.clip_path(path, None, true);
+            paint.set_stroke_width(size * 2.0);
+            canvas.draw_path(path, &paint);
+            canvas.restore();
+        }
+        "outside" => {
+            canvas.save();
+            canvas.clip_path(path, Some(skia_safe::ClipOp::Difference), true);
+            paint.set_stroke_width(size * 2.0);
+            canvas.draw_path(path, &paint);
+            canvas.restore();
+        }
+        _ => {
+            paint.set_stroke_width(size);
+            canvas.draw_path(path, &paint);
         }
     }
 }

@@ -549,4 +549,130 @@ mod tests {
         assert!(white > 10, "outside border should be white: {white}");
         assert!(green > 10, "shadow should add green pixels: {green}");
     }
+
+    #[test]
+    fn star_and_polygon_shapes_leave_the_corners_empty() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Shapes" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Star" startTime="0" endTime="1000" fillType="color" s=".star">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <property name="pointCount" type="float" value="5" />
+    <property name="outerRadius" type="float" value="45" />
+    <property name="innerRadius" type="float" value="20" />
+  </shape>
+  <shape id="2" label="Poly" startTime="0" endTime="1000" fillType="color" s=".poly">
+    <transform><location value="150,50,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="sideCount" type="float" value="6" />
+    <property name="radius" type="float" value="45" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 200, 100).unwrap();
+        assert!(
+            frame.pixel(50, 50)[0] > 180,
+            "star center should be red: {:?}",
+            frame.pixel(50, 50)
+        );
+        assert!(
+            frame.pixel(150, 50)[1] > 180,
+            "poly center should be green: {:?}",
+            frame.pixel(150, 50)
+        );
+        let star_corner = frame.pixel(10, 10);
+        assert!(
+            star_corner[0] < 40,
+            "star corner should be empty: {star_corner:?}"
+        );
+        let poly_corner = frame.pixel(115, 15);
+        assert!(
+            poly_corner[1] < 40,
+            "hexagon corner should be empty: {poly_corner:?}"
+        );
+    }
+
+    #[test]
+    fn shape_linear_gradient_runs_across_the_rect() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Grad" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Grad" startTime="0" endTime="1000" fillType="gradient" s=".rect">
+    <transform><location value="50,50,0" /></transform>
+    <property name="size" type="vec2" value="100,100" />
+    <gradient type="linear" startColor="#ffff0000" endColor="#ff0000ff" start="0,0.5" end="1,0.5" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let left = frame.pixel(8, 50);
+        let right = frame.pixel(92, 50);
+        assert!(
+            left[0] > 150 && left[2] < 90,
+            "left should be red: {left:?}"
+        );
+        assert!(
+            right[2] > 150 && right[0] < 90,
+            "right should be blue: {right:?}"
+        );
+    }
+
+    #[test]
+    fn shape_border_and_shadow_are_drawn() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Border" width="120" height="120" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="60,60,0" /></transform>
+    <fillColor value="#ff0000ff" />
+    <property name="size" type="vec2" value="60,60" />
+    <border direction="outside"><color value="#ffffffff" /><size value="6" /></border>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 120, 120).unwrap();
+        let inside = frame.pixel(60, 60);
+        assert!(
+            inside[2] > 180 && inside[0] < 60,
+            "inside should be blue: {inside:?}"
+        );
+        let border = frame.pixel(60, 27);
+        assert!(
+            border[0] > 180 && border[1] > 180 && border[2] > 180,
+            "border strip should be white: {border:?}"
+        );
+        let outside = frame.pixel(60, 18);
+        assert!(
+            outside[0] < 60 && outside[1] < 60 && outside[2] < 60,
+            "outside border should be black again: {outside:?}"
+        );
+    }
+
+    #[test]
+    fn blending_multiply_darkens_the_overlap() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Blend" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Base" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ffffffff" />
+    <property name="size" type="vec2" value="100,100" />
+  </shape>
+  <shape id="2" label="Top" startTime="0" endTime="1000" fillType="color" s=".rect" blending="multiply">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff808080" />
+    <property name="size" type="vec2" value="50,50" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let overlap = frame.pixel(50, 50);
+        assert!(
+            overlap[0] > 100 && overlap[0] < 160,
+            "multiply(white, mid-gray) should be mid-gray: {overlap:?}"
+        );
+        let base = frame.pixel(10, 10);
+        assert!(base[0] > 230, "white base should remain white: {base:?}");
+    }
 }
