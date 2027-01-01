@@ -675,4 +675,48 @@ mod tests {
         let base = frame.pixel(10, 10);
         assert!(base[0] > 230, "white base should remain white: {base:?}");
     }
+
+    #[test]
+    fn sample_scenes_render_without_panicking_and_animate() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scenes = [
+            ("testdata/scenes/audit.xml", true),
+            ("testdata/scenes/easing.xml", true),
+            ("testdata/scenes/media.xml", false), // no keyframes
+            ("testdata/scenes/shapes.xml", false), // drawing keyframes not yet supported
+            ("testdata/scenes/styles.xml", true),
+            ("testdata/scenes/text.xml", true),
+        ];
+        for (rel, should_animate) in scenes {
+            let path = base.join(rel);
+            let Ok(xml) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let scene = Scene::parse(&xml).unwrap_or_else(|e| panic!("{rel}: {e}"));
+            let total = scene.total_time().max(1) as i32;
+            let mut signatures = Vec::new();
+            for frac in [0.0f32, 0.33, 0.66, 1.0] {
+                let time = ((total as f32) * frac).round() as i32;
+                let frame = render_scene_skia_with_base(&scene, time, 216, 384, Some(&base))
+                    .unwrap_or_else(|e| panic!("{rel} @ {time}: {e}"));
+                assert_eq!(frame.width, 216);
+                assert_eq!(frame.height, 384);
+                let sum: u64 = frame.rgba.iter().map(|b| *b as u64).sum();
+                assert!(sum > 0, "{rel} @ {time} rendered a completely empty frame");
+                let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+                for byte in &frame.rgba {
+                    hash ^= *byte as u64;
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                signatures.push(hash);
+            }
+            let unique = signatures
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+            if should_animate {
+                assert!(unique > 1, "{rel} looks static across time: {signatures:?}");
+            }
+        }
+    }
 }
