@@ -9,7 +9,8 @@ use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
 };
 use am_ui::{
-    AppWindow, ComponentHandle, Image, LayerItem, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel,
+    AppWindow, ComponentHandle, Image, LayerItem, ModelRc, ProjectCard, Rgba8Pixel, ScreenTab,
+    SharedPixelBuffer, TimelineViewState, UndoStack, VecModel,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,9 @@ struct AppState {
     tray: TrayConfig,
     project_id: String,
     scene: Scene,
+    undo_stack: UndoStack<Scene>,
+    active_screen: ScreenTab,
+    timeline_view: TimelineViewState,
     time_ms: i32,
     playing: bool,
     selected_layer: Option<i64>,
@@ -114,6 +118,9 @@ impl AppState {
             tray,
             project_id,
             scene,
+            undo_stack: UndoStack::new(50),
+            active_screen: ScreenTab::Editor,
+            timeline_view: TimelineViewState::default(),
             time_ms: 0,
             playing: false,
             selected_layer: None,
@@ -126,6 +133,101 @@ impl AppState {
     fn sync_scene_handles(&mut self) {
         self.playback = Playback::new(Arc::new(self.scene.clone()));
         self.cache.clear();
+        self.undo_stack.clear();
+    }
+
+    fn push_undo(&mut self) {
+        self.undo_stack.push(self.scene.clone());
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.undo_stack.undo(self.scene.clone()) {
+            self.scene = prev;
+            self.cache.clear();
+            self.status = "undo".to_string();
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.undo_stack.redo(self.scene.clone()) {
+            self.scene = next;
+            self.cache.clear();
+            self.status = "redo".to_string();
+        }
+    }
+
+    fn toggle_selected_layer_lock(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let locked = self
+            .scene
+            .layer_node(layer_id)
+            .map(|n| n.get("locked") == Some("true"))
+            .unwrap_or(false);
+        self.push_undo();
+        let next = if locked { None } else { Some("true") };
+        if self.scene.set_layer_attr(layer_id, "locked", next) {
+            self.status = format!(
+                "layer {layer_id} {}",
+                if locked { "unlocked" } else { "locked" }
+            );
+        }
+    }
+
+    fn nudge_selected_layer(&mut self, dx: f32, dy: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let Some(loc) = self
+            .scene
+            .layers_at(self.time_ms)
+            .iter()
+            .find(|l| l.id() == layer_id)
+            .map(|l| l.location())
+        else {
+            return;
+        };
+        self.push_undo();
+        let val = format!("{:.2},{:.2},{:.2}", loc[0] + dx, loc[1] + dy, loc[2]);
+        if self.scene.set_layer_transform(layer_id, "location", &val) {
+            self.status = format!(
+                "moved layer {layer_id} to ({:.0}, {:.0})",
+                loc[0] + dx,
+                loc[1] + dy
+            );
+        }
+    }
+
+    fn step_frame(&mut self, delta: i32) {
+        let step = TimelineViewState::frame_step_ms(self.scene.fps());
+        let total = self.scene.total_time().max(1) as i32;
+        self.time_ms = (self.time_ms + delta * step).clamp(0, total);
+        self.playback.set_time(self.time_ms);
+    }
+
+    fn reset_playhead(&mut self) {
+        self.time_ms = 0;
+        self.playback.set_time(0);
+    }
+
+    fn export_wav(&mut self) {
+        let path = self
+            .base_dir
+            .join(format!("build/rust-export-{}.wav", self.project_id));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let duration = self.scene.total_time().max(1);
+        match mix_scene_audio(&self.scene, Some(&self.base_dir), Some(duration)) {
+            Ok(wav) => match wav.save(&path) {
+                Ok(()) => self.status = format!("exported {}", path.display()),
+                Err(e) => self.status = format!("wav save failed: {e}"),
+            },
+            Err(e) => self.status = format!("wav mix failed: {e}"),
+        }
     }
 
     fn open_file_dialog_request(&self) -> FileDialogRequest {
@@ -263,6 +365,11 @@ impl AppState {
             self.status = format!("{effect_id} selected; pick a layer first");
             return;
         };
+        if self.scene.layer_node(layer_id).is_none() {
+            self.status = "selected layer disappeared".to_string();
+            return;
+        }
+        self.push_undo();
         let Some(node) = self.scene.layer_node_mut(layer_id) else {
             self.status = "selected layer disappeared".to_string();
             return;
@@ -306,6 +413,7 @@ impl AppState {
         }
     }
     fn add_shape(&mut self) {
+        self.push_undo();
         let id = self.scene.next_id();
         let x = self.scene.width() as f32 * 0.5 + ((id % 5) as f32 - 2.0) * 40.0;
         let y = self.scene.height() as f32 * 0.5 + ((id % 3) as f32 - 1.0) * 40.0;
@@ -329,6 +437,7 @@ impl AppState {
             .layer_node(layer_id)
             .map(|n| n.get("hidden") == Some("true"))
             .unwrap_or(false);
+        self.push_undo();
         if self.scene.set_layer_hidden(layer_id, !hidden) {
             self.status = format!(
                 "layer {layer_id} {}",
@@ -342,6 +451,7 @@ impl AppState {
             self.status = "pick a layer first".to_string();
             return;
         };
+        self.push_undo();
         if let Some(new_id) = self.scene.duplicate_layer(layer_id) {
             self.selected_layer = Some(new_id);
             self.status = format!("duplicated {layer_id} -> {new_id}");
@@ -353,6 +463,7 @@ impl AppState {
             self.status = "pick a layer first".to_string();
             return;
         };
+        self.push_undo();
         if self.scene.remove_layer(layer_id) {
             self.selected_layer = None;
             self.status = format!("deleted layer {layer_id}");
@@ -364,6 +475,7 @@ impl AppState {
             self.status = "pick a layer first".to_string();
             return;
         };
+        self.push_undo();
         if self.scene.reorder_layer(layer_id, -1) {
             self.status = format!("moved layer {layer_id} up");
         } else {
@@ -376,6 +488,7 @@ impl AppState {
             self.status = "pick a layer first".to_string();
             return;
         };
+        self.push_undo();
         if self.scene.reorder_layer(layer_id, 1) {
             self.status = format!("moved layer {layer_id} down");
         } else {
@@ -429,20 +542,66 @@ fn demo_scene() -> Scene {
 }
 
 fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
-    let layers: Vec<LayerItem> = state
-        .scene
-        .layers_at(state.time_ms)
+    let total = state.scene.total_time().max(1) as f32;
+    let active_layers = state.scene.layers_at(state.time_ms);
+    let mut selected_label = String::new();
+    let mut transform_summary = "Select a layer to inspect".to_string();
+    let layers: Vec<LayerItem> = active_layers
         .iter()
-        .map(|layer| LayerItem {
-            id: layer.id().to_string().into(),
-            title: layer.label().into(),
-            kind: layer.kind().to_string().into(),
-            selected: state.selected_layer == Some(layer.id()),
-            hidden: layer.hidden(),
+        .map(|layer| {
+            let locked = state
+                .scene
+                .layer_node(layer.id())
+                .map(|n| n.get("locked") == Some("true"))
+                .unwrap_or(false);
+            let is_sel = state.selected_layer == Some(layer.id());
+            if is_sel {
+                selected_label = layer.label().to_string();
+                let loc = layer.location();
+                transform_summary = format!(
+                    "Pos: ({:.1}, {:.1}, {:.1})\nTime: {}–{} ms",
+                    loc[0],
+                    loc[1],
+                    loc[2],
+                    layer.start_time(),
+                    layer.end_time()
+                );
+            }
+            let start_frac = (layer.start_time() as f32 / total).clamp(0.0, 1.0);
+            let end_frac = (layer.end_time() as f32 / total).clamp(start_frac + 0.02, 1.0);
+            LayerItem {
+                id: layer.id().to_string().into(),
+                title: layer.label().into(),
+                kind: layer.kind().to_string().into(),
+                selected: is_sel,
+                hidden: layer.hidden(),
+                locked,
+                start_frac,
+                end_frac,
+            }
+        })
+        .collect();
+    let cards: Vec<ProjectCard> = state
+        .store
+        .list()
+        .into_iter()
+        .map(|info| ProjectCard {
+            id: info.id.clone().into(),
+            title: info.title.into(),
+            meta: format!(
+                "{} · {}x{}",
+                info.id,
+                state.scene.width(),
+                state.scene.height()
+            )
+            .into(),
         })
         .collect();
     window.set_layer_items(ModelRc::new(VecModel::from(layers)));
+    window.set_project_cards(ModelRc::new(VecModel::from(cards)));
     window.set_selected_effect(state.selected_effect.clone().unwrap_or_default().into());
+    window.set_selected_layer_label(selected_label.into());
+    window.set_transform_summary(transform_summary.into());
 }
 
 fn update_preview(window: &AppWindow, state: &mut AppState) {
@@ -460,10 +619,15 @@ fn update_preview(window: &AppWindow, state: &mut AppState) {
 fn update_ui(window: &AppWindow, state: &mut AppState) {
     window.set_project_title(state.scene.title().into());
     window.set_playing(state.playing);
+    window.set_active_screen(state.active_screen.as_str().into());
+    window.set_can_undo(state.undo_stack.can_undo());
+    window.set_can_redo(state.undo_stack.can_redo());
+    window.set_timeline_zoom(state.timeline_view.zoom);
     window.set_effect_items(state.effects_model.clone());
     let total = state.scene.total_time().max(1);
+    let max_frames = (state.scene.fps().max(1) as f32 * total as f32 / 1000.0).max(1.0);
     let frame = state.scene.frame_at(state.time_ms).max(0) as f32;
-    window.set_total_frames(total as f32);
+    window.set_total_frames(max_frames);
     window.set_current_frame(frame);
     window.set_time_label(format!("{} / {} ms", state.time_ms, total).into());
     update_layers_and_effects(window, state);
@@ -623,6 +787,86 @@ fn run_gui() -> Result<(), String> {
         let weak = weak.clone();
         window.on_export_mp4(move || {
             state.borrow_mut().export_animation(ExportFormat::Mp4);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_export_wav(move || {
+            state.borrow_mut().export_wav();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_toggle_layer_lock(move || {
+            state.borrow_mut().toggle_selected_layer_lock();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_nudge_layer(move |dx, dy| {
+            state.borrow_mut().nudge_selected_layer(dx, dy);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_undo(move || {
+            state.borrow_mut().undo();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_redo(move || {
+            state.borrow_mut().redo();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_screen_selected(move |screen| {
+            state.borrow_mut().active_screen = ScreenTab::parse(&screen);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_zoom_changed(move |z| {
+            state.borrow_mut().timeline_view.set_zoom(z);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_step_prev_frame(move || {
+            state.borrow_mut().step_frame(-1);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_step_next_frame(move || {
+            state.borrow_mut().step_frame(1);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_reset_playhead(move || {
+            state.borrow_mut().reset_playhead();
             refresh(&weak, &state);
         });
     }

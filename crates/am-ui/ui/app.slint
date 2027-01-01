@@ -1,18 +1,15 @@
-import { Button, ScrollView, Slider } from "std-widgets.slint";
+import { AmTheme } from "theme.slint";
+import { LayerItem, ProjectCard, TopToolbar, LayersPanel, PropertiesPanel, TimelinePanel } from "editor.slint";
+import { HomeScreen } from "home.slint";
+import { ExportDialog } from "export_dialog.slint";
 
-export struct LayerItem {
-    id: string,
-    title: string,
-    kind: string,
-    selected: bool,
-    hidden: bool,
-}
+export { LayerItem, ProjectCard }
 
 export component AppWindow inherits Window {
     title: "AbsentMotion (Rust)";
-    preferred-width: 1280px;
-    preferred-height: 800px;
-    background: #12151f;
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    background: AmTheme.deepest;
 
     in property <image> preview;
     in property <string> project-title;
@@ -21,109 +18,117 @@ export component AppWindow inherits Window {
     in property <float> current-frame;
     in property <float> total-frames;
     in property <string> time-label;
+    in property <float> timeline-zoom: 1.0;
     in property <[LayerItem]> layer-items;
     in property <[string]> effect-items;
+    in property <[ProjectCard]> project-cards;
     in property <string> selected-effect;
+    in property <string> selected-layer-label;
+    in property <string> transform-summary: "Select a layer to inspect";
+    in property <string> active-screen: "editor";
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
 
     callback new-project();
     callback open-project();
     callback save-project();
     callback toggle-play();
     callback timeline-changed(float);
+    callback zoom-changed(float);
+    callback step-prev-frame();
+    callback step-next-frame();
+    callback reset-playhead();
     callback layer-picked(string);
     callback effect-picked(string);
     callback export-png();
+    callback export-gif();
+    callback export-mp4();
+    callback export-wav();
     callback add-shape();
     callback toggle-layer-visible();
+    callback toggle-layer-lock();
     callback duplicate-layer();
     callback delete-layer();
     callback move-layer-up();
     callback move-layer-down();
-    callback export-gif();
-    callback export-mp4();
+    callback nudge-layer(float, float);
+    callback undo();
+    callback redo();
+    callback screen-selected(string);
 
     VerticalLayout {
-        padding: 8px;
         spacing: 6px;
 
-        HorizontalLayout {
-            height: 40px;
-            spacing: 6px;
-            Text {
-                text: root.project-title;
-                color: #e8ecf5;
-                vertical-alignment: center;
-                min-width: 140px;
-                overflow: elide;
-            }
-            Button { text: "New"; clicked => { root.new-project(); } }
-            Button { text: "Open"; clicked => { root.open-project(); } }
-            Button { text: "Save"; clicked => { root.save-project(); } }
-            Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
-            Button { text: "PNG"; clicked => { root.export-png(); } }
-            Button { text: "GIF"; clicked => { root.export-gif(); } }
-            Button { text: "MP4"; clicked => { root.export-mp4(); } }
-            Text {
-                text: root.status-text;
-                color: #8a93a8;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
+        TopToolbar {
+            project-title: root.project-title;
+            status-text: root.status-text;
+            playing: root.playing;
+            active-screen: root.active-screen;
+            can-undo: root.can-undo;
+            can-redo: root.can-redo;
+
+            screen-selected(s) => { root.screen-selected(s); }
+            new-project => { root.new-project(); }
+            open-project => { root.open-project(); }
+            save-project => { root.save-project(); }
+            undo => { root.undo(); }
+            redo => { root.redo(); }
+            toggle-play => { root.toggle-play(); }
+            export-png => { root.export-png(); }
+            export-gif => { root.export-gif(); }
+            export-mp4 => { root.export-mp4(); }
         }
 
-        HorizontalLayout {
-            spacing: 8px;
+        if root.active-screen == "home" : HomeScreen {
+            vertical-stretch: 1;
+            projects: root.project-cards;
+            status-text: root.status-text;
+            new-project => { root.new-project(); }
+            open-project => { root.open-project(); }
+            open-editor => { root.screen-selected("editor"); }
+        }
 
-            Rectangle {
-                width: 220px;
-                background: #171b26;
-                VerticalLayout {
-                    padding: 6px;
-                    spacing: 4px;
-                    Text { text: "Layers"; color: #e8ecf5; font-weight: 700; }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        Button { text: "+ Shape"; clicked => { root.add-shape(); } }
-                        Button { text: "▲/▼"; clicked => { root.toggle-layer-visible(); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        Button { text: "Duplicate"; clicked => { root.duplicate-layer(); } }
-                        Button { text: "Delete"; clicked => { root.delete-layer(); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        Button { text: "↑ Up"; clicked => { root.move-layer-up(); } }
-                        Button { text: "↓ Down"; clicked => { root.move-layer-down(); } }
-                    }
-                    ScrollView {
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 4px;
-                            for item in root.layer-items : Rectangle {
-                                height: 32px;
-                                background: item.selected ? #2a3448 : transparent;
-                                border-radius: 4px;
-                                Text {
-                                    text: item.hidden ? "○ " + item.title : "● " + item.title;
-                                    color: item.hidden ? #6e7688 : #d8deea;
-                                    x: 8px;
-                                    vertical-alignment: center;
-                                }
-                                TouchArea { clicked => { root.layer-picked(item.id); } }
-                            }
-                        }
-                    }
+        if root.active-screen == "export" : ExportDialog {
+            vertical-stretch: 1;
+            project-title: root.project-title;
+            time-label: root.time-label;
+            status-text: root.status-text;
+            export-png => { root.export-png(); }
+            export-gif => { root.export-gif(); }
+            export-mp4 => { root.export-mp4(); }
+            export-wav => { root.export-wav(); }
+            back-to-editor => { root.screen-selected("editor"); }
+        }
+
+        if root.active-screen == "editor" : VerticalLayout {
+            vertical-stretch: 1;
+            padding: 6px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 6px;
+
+                LayersPanel {
+                    layer-items: root.layer-items;
+                    add-shape => { root.add-shape(); }
+                    toggle-layer-visible => { root.toggle-layer-visible(); }
+                    toggle-layer-lock => { root.toggle-layer-lock(); }
+                    duplicate-layer => { root.duplicate-layer(); }
+                    delete-layer => { root.delete-layer(); }
+                    move-layer-up => { root.move-layer-up(); }
+                    move-layer-down => { root.move-layer-down(); }
+                    layer-picked(id) => { root.layer-picked(id); }
                 }
-            }
 
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 4px;
                 Rectangle {
-                    background: #07090e;
+                    horizontal-stretch: 1;
+                    background: AmTheme.preview-bg;
+                    border-width: 1px;
+                    border-color: AmTheme.line;
+                    border-radius: 6px;
                     clip: true;
+
                     Image {
                         source: root.preview;
                         width: 100%;
@@ -131,51 +136,31 @@ export component AppWindow inherits Window {
                         image-fit: contain;
                     }
                 }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Slider {
-                        horizontal-stretch: 1;
-                        minimum: 0;
-                        maximum: max(1, root.total-frames);
-                        value: root.current-frame;
-                        changed => { root.timeline-changed(self.value); }
-                    }
-                    Text {
-                        text: root.time-label;
-                        color: #8a93a8;
-                        vertical-alignment: center;
-                        min-width: 90px;
-                    }
+
+                PropertiesPanel {
+                    effect-items: root.effect-items;
+                    selected-effect: root.selected-effect;
+                    selected-layer-label: root.selected-layer-label;
+                    transform-summary: root.transform-summary;
+                    effect-picked(e) => { root.effect-picked(e); }
+                    nudge-layer(dx, dy) => { root.nudge-layer(dx, dy); }
                 }
             }
 
-            Rectangle {
-                width: 240px;
-                background: #171b26;
-                VerticalLayout {
-                    padding: 6px;
-                    spacing: 4px;
-                    Text { text: "Effects"; color: #e8ecf5; font-weight: 700; }
-                    ScrollView {
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 4px;
-                            for effect in root.effect-items : Rectangle {
-                                height: 28px;
-                                background: root.selected-effect == effect ? #2a3448 : #1d2230;
-                                border-radius: 4px;
-                                Text {
-                                    text: effect;
-                                    color: #c8d0e0;
-                                    x: 8px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                TouchArea { clicked => { root.effect-picked(effect); } }
-                            }
-                        }
-                    }
-                }
+            TimelinePanel {
+                layer-items: root.layer-items;
+                playing: root.playing;
+                current-frame: root.current-frame;
+                total-frames: root.total-frames;
+                time-label: root.time-label;
+                timeline-zoom: root.timeline-zoom;
+                toggle-play => { root.toggle-play(); }
+                step-prev-frame => { root.step-prev-frame(); }
+                step-next-frame => { root.step-next-frame(); }
+                reset-playhead => { root.reset-playhead(); }
+                timeline-changed(v) => { root.timeline-changed(v); }
+                zoom-changed(z) => { root.zoom-changed(z); }
+                layer-picked(id) => { root.layer-picked(id); }
             }
         }
     }

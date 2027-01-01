@@ -1,0 +1,53 @@
+import { Button } from "std-widgets.slint";
+import { AmTheme } from "theme.slint";
+
+export component ExportDialog inherits Rectangle {
+    in property <string> project-title;
+    in property <string> time-label;
+    in property <string> status-text;
+
+    callback export-png();
+    callback export-gif();
+    callback export-mp4();
+    callback export-wav();
+    callback back-to-editor();
+
+    background: AmTheme.preview-bg;
+
+    VerticalLayout {
+        padding: 32px;
+        spacing: 16px;
+        alignment: center;
+
+        Rectangle {
+            background: AmTheme.panel;
+            border-width: 1px;
+            border-color: AmTheme.line;
+            border-radius: 10px;
+            max-width: 520px;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text { text: "Export — " + root.project-title; color: AmTheme.on-dark; font-size: 18px; font-weight: 700; }
+                Text { text: "Timeline: " + root.time-label; color: AmTheme.on-dark-dim; font-size: 12px; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: "Export PNG"; clicked => { root.export-png(); } }
+                    Button { text: "Export GIF"; clicked => { root.export-gif(); } }
+                    Button { text: "Export MP4"; clicked => { root.export-mp4(); } }
+                    Button { text: "Export WAV"; clicked => { root.export-wav(); } }
+                }
+
+                Text { text: root.status-text; color: AmTheme.caption; font-size: 12px; wrap: word-wrap; }
+
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Back to Editor"; clicked => { root.back-to-editor(); } }
+                }
+            }
+        }
+    }
+}

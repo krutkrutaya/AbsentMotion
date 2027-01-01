@@ -1,0 +1,362 @@
+import { Button, ScrollView, Slider } from "std-widgets.slint";
+import { AmTheme } from "theme.slint";
+
+export struct LayerItem {
+    id: string,
+    title: string,
+    kind: string,
+    selected: bool,
+    hidden: bool,
+    locked: bool,
+    start-frac: float,
+    end-frac: float,
+}
+
+export struct ProjectCard {
+    id: string,
+    title: string,
+    meta: string,
+}
+
+export component TopToolbar inherits Rectangle {
+    in property <string> project-title;
+    in property <string> status-text;
+    in property <bool> playing;
+    in property <string> active-screen;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+
+    callback screen-selected(string);
+    callback new-project();
+    callback open-project();
+    callback save-project();
+    callback undo();
+    callback redo();
+    callback toggle-play();
+    callback export-png();
+    callback export-gif();
+    callback export-mp4();
+
+    height: 44px;
+    background: AmTheme.top-bar;
+    border-width: 1px;
+    border-color: AmTheme.line;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        Text {
+            text: root.project-title;
+            color: AmTheme.on-dark;
+            font-weight: 700;
+            vertical-alignment: center;
+            min-width: 130px;
+            overflow: elide;
+        }
+
+        Button { text: "Home"; enabled: root.active-screen != "home"; clicked => { root.screen-selected("home"); } }
+        Button { text: "Editor"; enabled: root.active-screen != "editor"; clicked => { root.screen-selected("editor"); } }
+        Button { text: "Export"; enabled: root.active-screen != "export"; clicked => { root.screen-selected("export"); } }
+
+        Rectangle { width: 1px; height: 22px; background: AmTheme.field; }
+
+        Button { text: "New"; clicked => { root.new-project(); } }
+        Button { text: "Open"; clicked => { root.open-project(); } }
+        Button { text: "Save"; clicked => { root.save-project(); } }
+
+        Rectangle { width: 1px; height: 22px; background: AmTheme.field; }
+
+        Button { text: "Undo"; enabled: root.can-undo; clicked => { root.undo(); } }
+        Button { text: "Redo"; enabled: root.can-redo; clicked => { root.redo(); } }
+
+        Rectangle { width: 1px; height: 22px; background: AmTheme.field; }
+
+        Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
+        Button { text: "PNG"; clicked => { root.export-png(); } }
+        Button { text: "GIF"; clicked => { root.export-gif(); } }
+        Button { text: "MP4"; clicked => { root.export-mp4(); } }
+
+        Text {
+            text: root.status-text;
+            color: AmTheme.on-dark-dim;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+}
+
+export component LayersPanel inherits Rectangle {
+    in property <[LayerItem]> layer-items;
+
+    callback add-shape();
+    callback toggle-layer-visible();
+    callback toggle-layer-lock();
+    callback duplicate-layer();
+    callback delete-layer();
+    callback move-layer-up();
+    callback move-layer-down();
+    callback layer-picked(string);
+
+    width: 240px;
+    background: AmTheme.panel;
+    border-width: 1px;
+    border-color: AmTheme.line;
+    border-radius: 6px;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 5px;
+
+        Text { text: "Layers"; color: AmTheme.on-dark; font-weight: 700; font-size: 13px; }
+
+        HorizontalLayout {
+            spacing: 4px;
+            Button { text: "+ Shape"; clicked => { root.add-shape(); } }
+            Button { text: "Eye"; clicked => { root.toggle-layer-visible(); } }
+            Button { text: "Lock"; clicked => { root.toggle-layer-lock(); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Button { text: "Dup"; clicked => { root.duplicate-layer(); } }
+            Button { text: "Del"; clicked => { root.delete-layer(); } }
+            Button { text: "↑"; clicked => { root.move-layer-up(); } }
+            Button { text: "↓"; clicked => { root.move-layer-down(); } }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 4px;
+                for item in root.layer-items : Rectangle {
+                    height: 34px;
+                    background: item.selected ? AmTheme.chosen : AmTheme.panel-inset;
+                    border-radius: 4px;
+                    border-width: item.selected ? 1px : 0px;
+                    border-color: AmTheme.accent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Rectangle {
+                            width: 6px;
+                            height: 18px;
+                            border-radius: 3px;
+                            background: item.kind == "text" ? AmTheme.text-bar
+                                : (item.kind == "audio" ? AmTheme.audio-bar : AmTheme.layer-bar);
+                        }
+                        Text {
+                            text: (item.hidden ? "○ " : "● ") + item.title + (item.locked ? " [L]" : "");
+                            color: item.hidden ? AmTheme.faint : AmTheme.on-dark;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: item.kind;
+                            color: AmTheme.on-dark-dim;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    TouchArea { clicked => { root.layer-picked(item.id); } }
+                }
+            }
+        }
+    }
+}
+
+export component PropertiesPanel inherits Rectangle {
+    in property <[string]> effect-items;
+    in property <string> selected-effect;
+    in property <string> selected-layer-label;
+    in property <string> transform-summary;
+
+    callback effect-picked(string);
+    callback nudge-layer(float, float);
+
+    width: 260px;
+    background: AmTheme.panel;
+    border-width: 1px;
+    border-color: AmTheme.line;
+    border-radius: 6px;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        Text { text: "Inspector"; color: AmTheme.on-dark; font-weight: 700; font-size: 13px; }
+
+        Rectangle {
+            background: AmTheme.well;
+            border-radius: 4px;
+            height: 92px;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                Text {
+                    text: root.selected-layer-label == "" ? "No layer selected" : root.selected-layer-label;
+                    color: AmTheme.accent;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.transform-summary;
+                    color: AmTheme.caption;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Button { text: "←"; clicked => { root.nudge-layer(-10, 0); } }
+                    Button { text: "→"; clicked => { root.nudge-layer(10, 0); } }
+                    Button { text: "↑"; clicked => { root.nudge-layer(0, -10); } }
+                    Button { text: "↓"; clicked => { root.nudge-layer(0, 10); } }
+                }
+            }
+        }
+
+        Text { text: "Effects"; color: AmTheme.on-dark; font-weight: 700; font-size: 13px; }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 4px;
+                for effect in root.effect-items : Rectangle {
+                    height: 28px;
+                    background: root.selected-effect == effect ? AmTheme.accent-deep : AmTheme.panel-inset;
+                    border-radius: 4px;
+                    border-width: root.selected-effect == effect ? 1px : 0px;
+                    border-color: AmTheme.accent;
+                    Text {
+                        text: effect;
+                        color: AmTheme.on-dark;
+                        x: 8px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    TouchArea { clicked => { root.effect-picked(effect); } }
+                }
+            }
+        }
+    }
+}
+
+export component TimelinePanel inherits Rectangle {
+    in property <[LayerItem]> layer-items;
+    in property <bool> playing;
+    in property <float> current-frame;
+    in property <float> total-frames;
+    in property <string> time-label;
+    in property <float> timeline-zoom: 1.0;
+
+    callback toggle-play();
+    callback step-prev-frame();
+    callback step-next-frame();
+    callback reset-playhead();
+    callback timeline-changed(float);
+    callback zoom-changed(float);
+    callback layer-picked(string);
+
+    height: 196px;
+    background: AmTheme.timeline-bg;
+    border-width: 1px;
+    border-color: AmTheme.line;
+    border-radius: 6px;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            height: 30px;
+            Button { text: "|<"; clicked => { root.reset-playhead(); } }
+            Button { text: "<"; clicked => { root.step-prev-frame(); } }
+            Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
+            Button { text: ">"; clicked => { root.step-next-frame(); } }
+
+            Slider {
+                horizontal-stretch: 1;
+                minimum: 0;
+                maximum: max(1, root.total-frames);
+                value: root.current-frame;
+                changed => { root.timeline-changed(self.value); }
+            }
+
+            Text {
+                text: root.time-label;
+                color: AmTheme.caption;
+                vertical-alignment: center;
+                min-width: 100px;
+            }
+            Text { text: "Zoom"; color: AmTheme.faint; vertical-alignment: center; font-size: 11px; }
+            Slider {
+                width: 90px;
+                minimum: 0.5;
+                maximum: 4.0;
+                value: root.timeline-zoom;
+                changed => { root.zoom-changed(self.value); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 4px;
+                for item in root.layer-items : Rectangle {
+                    height: 26px;
+                    background: AmTheme.well;
+                    border-radius: 3px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            width: 140px;
+                            background: item.selected ? AmTheme.chosen : AmTheme.panel-inset;
+                            Text {
+                                text: item.title;
+                                color: item.hidden ? AmTheme.faint : AmTheme.on-dark;
+                                font-size: 11px;
+                                x: 6px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            TouchArea { clicked => { root.layer-picked(item.id); } }
+                        }
+                        track := Rectangle {
+                            horizontal-stretch: 1;
+                            clip: true;
+                            Rectangle {
+                                x: track.width * clamp(item.start-frac, 0.0, 1.0);
+                                y: 3px;
+                                height: 20px;
+                                width: max(8px, track.width * clamp(item.end-frac - item.start-frac, 0.02, 1.0));
+                                border-radius: 3px;
+                                background: item.kind == "text" ? AmTheme.text-bar
+                                    : (item.kind == "audio" ? AmTheme.audio-bar : AmTheme.layer-bar);
+                                border-width: item.selected ? 1px : 0px;
+                                border-color: AmTheme.on-dark;
+                            }
+                            // Playhead indicator
+                            Rectangle {
+                                x: track.width * clamp(root.current-frame / max(1.0, root.total-frames), 0.0, 1.0);
+                                y: 0px;
+                                width: 2px;
+                                height: 100%;
+                                background: AmTheme.accent;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
