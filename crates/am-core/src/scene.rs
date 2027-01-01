@@ -307,8 +307,8 @@ impl Layer {
     pub fn skew(&self) -> [f32; 2] {
         let v = self.transform("skew", &[0.0, 0.0]);
         [
-            v.first().copied().unwrap_or(0.0).to_degrees(),
-            v.get(1).copied().unwrap_or(0.0).to_degrees(),
+            v.first().copied().unwrap_or(0.0),
+            v.get(1).copied().unwrap_or(0.0),
         ]
     }
 

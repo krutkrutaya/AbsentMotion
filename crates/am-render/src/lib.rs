@@ -1266,4 +1266,49 @@ mod tests {
         );
         assert!(center[0] > 40, "expect mid-dark result, got {center:?}");
     }
+
+    #[test]
+    fn skew_transform_uses_tan_of_radians() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Skew" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Skewed" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="50,50,0" /><skew value="0.7853982,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="size" type="vec2" value="20,40" />
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let layer = &scene.layers_at(0)[0];
+        assert!(
+            (layer.skew()[0] - 0.7853982).abs() < 1e-4,
+            "skew should be radians: {:?}",
+            layer.skew()
+        );
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        // Skew X=45° (tan=1): parallelogram slanted right.
+        // Original rect: center (50,50), half-size 10x20.
+        // Top edge y=-20 -> x shift -20*tan = -20; bottom y=+20 -> +20.
+        // Corners: (20,30), (40,30), (60,70), (80,70)
+        let top_left = frame.pixel(35, 35);
+        assert!(
+            top_left[1] > 150,
+            "top-left of parallelogram should be green: {top_left:?}"
+        );
+        let bottom_right = frame.pixel(65, 65);
+        assert!(
+            bottom_right[1] > 150,
+            "bottom-right of parallelogram should be green: {bottom_right:?}"
+        );
+        let outside_top_left = frame.pixel(15, 35);
+        assert!(
+            outside_top_left[1] < 60,
+            "outside should be black: {outside_top_left:?}"
+        );
+        let outside_bottom_right = frame.pixel(85, 65);
+        assert!(
+            outside_bottom_right[1] < 60,
+            "outside should be black: {outside_bottom_right:?}"
+        );
+    }
 }

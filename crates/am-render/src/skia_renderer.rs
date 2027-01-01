@@ -292,7 +292,7 @@ fn apply_layer_transform(canvas: &skia_safe::Canvas, layer: &Layer) {
     }
     let skew = layer.skew();
     if skew[0] != 0.0 || skew[1] != 0.0 {
-        canvas.skew((skew[0].to_radians(), skew[1].to_radians()));
+        canvas.skew((skew[0].tan(), skew[1].tan()));
     }
     let scale = layer.scale();
     canvas.scale((scale[0], scale[1]));
