@@ -15,13 +15,27 @@
 > ⚠️ **HARD RULES — DO THESE EVERY SINGLE TIME:**
 > 1. **`rm -rf target/ build/ ~/.cargo/registry` after EVERY build/test run.** Disk drops fast — keep >10 GB free. Never leave `target/` behind.
 > 2. **COMMIT AND PUSH after every verified green step.** Never leave uncommitted work.
+> 3. **PUSH ORDER (strict):**
 >    ```bash
+>    # Step A: commit
 >    git add -A
 >    git commit -m "phase N: description"
+>
+>    # Step B: push to absentmotion-rust (main) FIRST
 >    git push absentmotion-rust rust-rewrite:main
->    git push varenyasm rust-rewrite            # only after main CI is green
+>
+>    # Step C: wait for CI green on absentmotion-rust main
+>    gh run list --repo varenyasm/absentmotion-rust --limit 1
+>    # (must show: status=completed, conclusion=success)
+>
+>    # Step D: ONLY AFTER CI GREEN — push to AbsentMotion rust-rewrite
+>    git push varenyasm rust-rewrite
 >    ```
-> 3. **Wait for CI green on `absentmotion-rust` main** before pushing to `varenyasm/AbsentMotion` `rust-rewrite`.
+> 4. **Never push to `varenyasm/AbsentMotion` rust-rewrite while CI on `absentmotion-rust` main is red or pending.**
+
+**Push targets recap:**
+- `absentmotion-rust` remote → `https://github.com/varenyasm/absentmotion-rust.git` (branch `main`) — push always
+- `varenyasm` remote → `https://github.com/varenyasm/AbsentMotion.git` (branch `rust-rewrite`) — push **only after green CI**
 
 ### ✅ DONE (committed `fa19bf2`)
 
@@ -46,15 +60,14 @@
 
 ---
 
-## 🚀 STEP 0: COMMIT & CLEAN (DO FIRST)
+## 🚀 STEP 0: VERIFY CLEAN
+
+Already committed (`af85804`) and pushed to both repos (CI green on `absentmotion-rust` main for `fa19bf2`).
 
 ```bash
 cd C:\Users\varenya\AbsentMotion-Rust
-git add -A
-git commit -m "feat: am-engine (10 modules), am-desktop (7 modules), am-assets (4 modules) — 11,354 tests green"
-git push varenyasm rust-rewrite 2>/dev/null || echo "push to AbsentMotion:rust-rewrite skipped"
-git push absentmotion-rust rust-rewrite:main 2>/dev/null || echo "push to absentmotion-rust:main skipped"
-rm -rf target/ build/ ~/.cargo/registry
+git status --short        # must be clean
+rm -rf target/ build/ ~/.cargo/registry   # ensure disk free
 ```
 
 ---
@@ -259,9 +272,22 @@ rm -rf target/ build/ ~/.cargo/registry   # ALWAYS clean
 ```bash
 git add -A
 git commit -m "phase N: description"
-git push varenyasm rust-rewrite
+
+# 1) ALWAYS push to absentmotion-rust main first
 git push absentmotion-rust rust-rewrite:main
+
+# 2) Wait for CI green on absentmotion-rust main
+gh run list --repo varenyasm/absentmotion-rust --limit 1
+#    → status=completed, conclusion=success
+
+# 3) ONLY AFTER GREEN CI → push to AbsentMotion rust-rewrite
+git push varenyasm rust-rewrite
 ```
+
+**Rules:**
+- Never push to `varenyasm/AbsentMotion` `rust-rewrite` before `absentmotion-rust` main CI is **green**.
+- Never leave uncommitted work — commit every verified step.
+- Always clean `target/ build/ ~/.cargo/registry` after builds.
 
 Update `workflow.md` after each session.
 
