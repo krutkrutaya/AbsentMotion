@@ -1,8 +1,24 @@
 use crate::FrameBuffer;
-use std::path::Path;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
-pub fn probe_video(path: &Path) -> Result<(u32, u32), String> {
+const MAX_CACHED_FRAMES: usize = 64;
+
+#[derive(Default)]
+struct VideoCache {
+    probes: HashMap<PathBuf, (u32, u32)>,
+    frames: HashMap<(PathBuf, i32), FrameBuffer>,
+    order: VecDeque<(PathBuf, i32)>,
+}
+
+fn cache() -> &'static Mutex<VideoCache> {
+    static CACHE: OnceLock<Mutex<VideoCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(VideoCache::default()))
+}
+
+fn probe_video_uncached(path: &Path) -> Result<(u32, u32), String> {
     let output = Command::new("ffprobe")
         .args([
             "-v",
@@ -44,8 +60,25 @@ pub fn probe_video(path: &Path) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 
-pub fn extract_video_frame(path: &Path, time_ms: i32) -> Result<FrameBuffer, String> {
-    let (width, height) = probe_video(path)?;
+pub fn probe_video(path: &Path) -> Result<(u32, u32), String> {
+    if let Ok(cache) = cache().lock() {
+        if let Some(size) = cache.probes.get(path) {
+            return Ok(*size);
+        }
+    }
+    let size = probe_video_uncached(path)?;
+    if let Ok(mut cache) = cache().lock() {
+        cache.probes.insert(path.to_path_buf(), size);
+    }
+    Ok(size)
+}
+
+fn extract_video_frame_uncached(
+    path: &Path,
+    time_ms: i32,
+    width: u32,
+    height: u32,
+) -> Result<FrameBuffer, String> {
     let seconds = format!("{:.3}", time_ms.max(0) as f64 / 1000.0);
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-ss", &seconds, "-i"])
@@ -69,6 +102,36 @@ pub fn extract_video_frame(path: &Path, time_ms: i32) -> Result<FrameBuffer, Str
     let mut frame = FrameBuffer::new(width, height);
     frame.rgba.copy_from_slice(&output.stdout[..expected]);
     Ok(frame)
+}
+
+pub fn extract_video_frame(path: &Path, time_ms: i32) -> Result<FrameBuffer, String> {
+    let key = (path.to_path_buf(), time_ms.max(0));
+    if let Ok(cache) = cache().lock() {
+        if let Some(frame) = cache.frames.get(&key) {
+            return Ok(frame.clone());
+        }
+    }
+    let (width, height) = probe_video(path)?;
+    let frame = extract_video_frame_uncached(path, time_ms, width, height)?;
+    if let Ok(mut cache) = cache().lock() {
+        if cache.frames.len() >= MAX_CACHED_FRAMES {
+            if let Some(oldest) = cache.order.pop_front() {
+                cache.frames.remove(&oldest);
+            }
+        }
+        if cache.frames.insert(key.clone(), frame.clone()).is_none() {
+            cache.order.push_back(key);
+        }
+    }
+    Ok(frame)
+}
+
+pub fn clear_video_cache() {
+    if let Ok(mut cache) = cache().lock() {
+        cache.probes.clear();
+        cache.frames.clear();
+        cache.order.clear();
+    }
 }
 
 #[cfg(test)]
@@ -111,5 +174,25 @@ mod tests {
     fn rejects_missing_file() {
         let path = Path::new("definitely-missing-video-file.mp4");
         assert!(probe_video(path).is_err());
+    }
+
+    #[test]
+    fn frame_cache_returns_identical_frames() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/media/test-video.mp4");
+        if !path.is_file() {
+            return;
+        }
+        let first = extract_video_frame(&path, 250).unwrap();
+        let second = extract_video_frame(&path, 250).unwrap();
+        assert_eq!(first.width, second.width);
+        assert_eq!(first.height, second.height);
+        assert_eq!(first.rgba, second.rgba);
+        assert!(probe_video(&path).is_ok());
+        let other = extract_video_frame(&path, 750).unwrap();
+        assert_eq!(other.width, first.width);
     }
 }

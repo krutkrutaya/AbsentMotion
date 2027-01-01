@@ -60,6 +60,6 @@ This is a test branch for the rewrite; the Kotlin/Compose app in the main reposi
 Known to be unfinished / next:
 
 - Per-layer offscreen effect application on the wgpu canvas (currently effects are applied to the whole frame).
-- Real-time video playback in the editor, full drawing animation, more native effect WGSL passes, font asset loading (woff2/ttf from `testdata/fonts`).
+- Real-time video playback in the editor with LRU frame caching, full drawing animation, more native effect WGSL passes, font asset loading (woff2/ttf from `testdata/fonts`).
 - Full Alight Motion project import/export format and remaining MCP parity tools.
 - More MCP tools matching the Kotlin server.
