@@ -63,8 +63,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 name = "am-ai"
 version = "6.1.1-rust"
 dependencies = [
- "am-core",
- "am-render",
+ "serde",
 ]
 
 [[package]]
@@ -80,8 +79,7 @@ dependencies = [
 name = "am-apk"
 version = "6.1.1-rust"
 dependencies = [
- "am-core",
- "am-render",
+ "serde",
 ]
 
 [[package]]
@@ -144,7 +142,11 @@ name = "am-fla"
 version = "6.1.1-rust"
 dependencies = [
  "am-core",
- "am-render",
+ "roxmltree 0.20.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -160,8 +162,7 @@ dependencies = [
 name = "am-ipa"
 version = "6.1.1-rust"
 dependencies = [
- "am-core",
- "am-render",
+ "serde",
 ]
 
 [[package]]
@@ -193,8 +194,7 @@ dependencies = [
 name = "am-tools"
 version = "6.1.1-rust"
 dependencies = [
- "am-core",
- "am-render",
+ "serde",
 ]
 
 [[package]]

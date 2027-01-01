@@ -1,5 +1,14 @@
-//! am-fla crate
+//! `am-fla` — `.fla` archive and After Effects JSON importers producing [`am_core::Scene`].
+
+pub mod aep;
+pub mod fla;
+
+pub use aep::{import_ae_json, AeLayer, AeProjectJson};
+pub use fla::{parse_dom_document, parse_fla_archive, FlaDocument, FlaLayer};
 
 pub mod prelude {
-    pub use crate::*;
+    pub use crate::{
+        import_ae_json, parse_dom_document, parse_fla_archive, AeLayer, AeProjectJson, FlaDocument,
+        FlaLayer,
+    };
 }

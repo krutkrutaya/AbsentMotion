@@ -7,7 +7,13 @@ publish = false
 
 [dependencies]
 am-core = { path = "../am-core" }
-am-render = { path = "../am-render", default-features = false }
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [features]
 default = []

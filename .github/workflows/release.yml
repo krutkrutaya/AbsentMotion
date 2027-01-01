@@ -1,0 +1,63 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*-rust"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop-linux:
+    name: Linux (${{ matrix.flavor }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        flavor: [foss, compat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
+            libfontconfig1-dev libfreetype6-dev libclang-dev pkg-config ffmpeg
+      - name: Build am-app (${{ matrix.flavor }})
+        run: |
+          if [ "${{ matrix.flavor }}" = "compat" ]; then
+            cargo build --release --locked -p am-app --features am-render/compat
+          else
+            cargo build --release --locked -p am-app
+          fi
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: AbsentMotion-linux-${{ matrix.flavor }}
+          path: target/release/am-app
+
+  desktop-windows:
+    name: Windows (${{ matrix.flavor }})
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        flavor: [foss, compat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build am-app (${{ matrix.flavor }})
+        shell: pwsh
+        run: |
+          if ("${{ matrix.flavor }}" -eq "compat") {
+            cargo build --release --locked -p am-app --features am-render/compat
+          } else {
+            cargo build --release --locked -p am-app
+          }
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: AbsentMotion-windows-${{ matrix.flavor }}
+          path: target/release/am-app.exe

@@ -1,5 +1,16 @@
-//! am-ai crate
+//! `am-ai` — AI pipeline descriptors, model registry, and runtime probe (feature `compat`).
+
+pub mod models;
+pub mod pipelines;
+pub mod runtime;
+
+pub use models::{is_valid_sha256_hex, ModelRegistry, ModelSpec};
+pub use pipelines::{select_provider, AiPipeline, ExecutionProvider};
+pub use runtime::{probe_runtime, AiRuntimeStatus};
 
 pub mod prelude {
-    pub use crate::*;
+    pub use crate::{
+        is_valid_sha256_hex, probe_runtime, select_provider, AiPipeline, AiRuntimeStatus,
+        ExecutionProvider, ModelRegistry, ModelSpec,
+    };
 }
