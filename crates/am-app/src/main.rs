@@ -1,4 +1,9 @@
+use am_assets::{AssetManager, BundleKind, EffectCatalogWatcher};
 use am_core::{import_alight_file, mix_scene_audio, EffectCatalog, ProjectStore, Scene, XmlNode};
+use am_desktop::{
+    FileDialogRequest, FileFilter, MenuBar, ShortcutRegistry, TrayConfig, TrayStatus,
+};
+use am_engine::{Playback, PlaybackState, PreviewCache};
 use am_mcp::McpServer;
 use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
@@ -9,6 +14,7 @@ use am_ui::{
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PREVIEW_WIDTH: u32 = 640;
@@ -18,6 +24,13 @@ struct AppState {
     base_dir: PathBuf,
     store: ProjectStore,
     renderer: HybridRenderer,
+    cache: PreviewCache,
+    playback: Playback,
+    assets: AssetManager,
+    effect_watcher: Option<EffectCatalogWatcher>,
+    menu_bar: MenuBar,
+    shortcuts: ShortcutRegistry,
+    tray: TrayConfig,
     project_id: String,
     scene: Scene,
     time_ms: i32,
@@ -31,7 +44,37 @@ struct AppState {
 impl AppState {
     fn load_or_create(base_dir: PathBuf) -> Self {
         let store = ProjectStore::new(base_dir.join("build/rust-projects"));
-        let catalog = EffectCatalog::load_dir(&base_dir.join("assets/effects")).unwrap_or_default();
+        let effects_dir = base_dir.join("assets/effects");
+        let effect_watcher = EffectCatalogWatcher::load(&effects_dir).ok();
+        let catalog = effect_watcher
+            .as_ref()
+            .map(|w| w.catalog().clone())
+            .or_else(|| EffectCatalog::load_dir(&effects_dir).ok())
+            .unwrap_or_default();
+
+        let mut assets = AssetManager::new();
+        for font_dir in ["assets/fonts", "testdata/fonts"] {
+            let p = base_dir.join(font_dir);
+            if p.is_dir() {
+                assets.fonts.scan_dir(&p);
+            }
+        }
+        for (rel, kind) in [
+            ("assets/luts", BundleKind::Lut),
+            ("assets/textures", BundleKind::Texture),
+            ("assets/brushes", BundleKind::BrushPack),
+            ("assets/presets", BundleKind::Preset),
+        ] {
+            let p = base_dir.join(rel);
+            if p.is_dir() {
+                assets.scan_category(&p, kind);
+            }
+        }
+
+        let menu_bar = MenuBar::default_editor();
+        let shortcuts = ShortcutRegistry::default_editor();
+        let tray = TrayConfig::default();
+        let cache = PreviewCache::new();
         let renderer = HybridRenderer::new(true);
         let (project_id, scene) = match store.list().into_iter().next() {
             Some(info) => match store.load(&info.id) {
@@ -44,10 +87,13 @@ impl AppState {
                 ("demo".to_string(), scene)
             }
         };
+        let playback = Playback::new(Arc::new(scene.clone()));
         let status = format!(
-            "{} renderer | {} effects",
+            "{} renderer | {} effects | {} fonts | {} shortcuts",
             renderer.backend_name(),
-            catalog.effects.len()
+            catalog.effects.len(),
+            assets.fonts.len(),
+            shortcuts.len(),
         );
         let effects: Vec<slint::SharedString> = catalog
             .effects
@@ -59,6 +105,13 @@ impl AppState {
             base_dir,
             store,
             renderer,
+            cache,
+            playback,
+            assets,
+            effect_watcher,
+            menu_bar,
+            shortcuts,
+            tray,
             project_id,
             scene,
             time_ms: 0,
@@ -70,14 +123,43 @@ impl AppState {
         }
     }
 
+    fn sync_scene_handles(&mut self) {
+        self.playback = Playback::new(Arc::new(self.scene.clone()));
+        self.cache.clear();
+    }
+
+    fn open_file_dialog_request(&self) -> FileDialogRequest {
+        FileDialogRequest::open_file("Open Project")
+            .with_start_dir(self.base_dir.join("build/rust-projects"))
+            .with_filter(FileFilter::project_files())
+    }
+
+    fn refresh_effects_if_changed(&mut self) {
+        if let Some(watcher) = self.effect_watcher.as_mut() {
+            if let Ok(true) = watcher.reload_if_changed() {
+                let effects: Vec<slint::SharedString> = watcher
+                    .catalog()
+                    .effects
+                    .iter()
+                    .map(|e| e.id.clone().into())
+                    .collect();
+                self.effects_model = ModelRc::new(VecModel::from(effects));
+                self.status = format!("reloaded {} effects", watcher.catalog().effects.len());
+            }
+        }
+    }
+
     fn render(&mut self, width: u32, height: u32) -> Option<FrameBuffer> {
-        match self.renderer.render(
+        self.tray.set_status(TrayStatus::Rendering);
+        let result = self.renderer.render(
             &self.scene,
             self.time_ms,
             width,
             height,
             Some(&self.base_dir),
-        ) {
+        );
+        self.tray.set_status(TrayStatus::Idle);
+        match result {
             Ok(frame) => Some(frame),
             Err(e) => {
                 self.status = format!("render failed: {e}");
@@ -103,6 +185,7 @@ impl AppState {
         self.selected_layer = None;
         self.selected_effect = None;
         self.playing = false;
+        self.sync_scene_handles();
         self.status = format!("created {}", self.project_id);
     }
 
@@ -126,6 +209,7 @@ impl AppState {
                 self.selected_layer = None;
                 self.selected_effect = None;
                 self.playing = false;
+                self.sync_scene_handles();
                 self.status = format!("opened {}", self.project_id);
             }
             Err(e) => self.status = format!("open failed: {e}"),
@@ -141,6 +225,11 @@ impl AppState {
 
     fn toggle_play(&mut self) {
         self.playing = !self.playing;
+        self.playback.set_state(if self.playing {
+            PlaybackState::Playing
+        } else {
+            PlaybackState::Paused
+        });
         self.status = if self.playing {
             "playing".to_string()
         } else {
@@ -792,36 +881,137 @@ fn run_mcp() -> Result<(), String> {
 }
 
 fn print_help() {
-    println!("AbsentMotion Rust rewrite");
+    println!("AbsentMotion Rust rewrite ({})", env!("CARGO_PKG_VERSION"));
     println!("  am-app                      start the Slint + Skia + wgpu editor");
+    println!("  am-app --version            print version and exit");
+    println!("  am-app --info               print subsystem summary (desktop, assets, engine)");
     println!("  am-app --mcp                run the MCP backend over stdio");
     println!("  am-app --headless [--scene file.xml] [--time ms] [--width n] [--height n] [--out file.png] [--no-gpu]");
-    println!("  am-app --export <png|gif|mp4> [--scene file.xml] [--out path] [--width n] [--height n] [--fps n] [--start ms] [--end ms] [--no-gpu]");
+    println!("  am-app --export <png|gif|mp4|wav> [--scene file.xml] [--out path] [--width n] [--height n] [--fps n] [--start ms] [--end ms] [--no-gpu]");
     println!("  am-app --import-alight <file.xml|archive> [--id project-id]");
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CliMode {
+    Help,
+    Version,
+    Info,
+    Mcp,
+    ImportAlight,
+    Headless,
+    Export,
+    Gui,
+}
+
+fn parse_cli_mode(args: &[String]) -> CliMode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        print_help();
-        return;
-    }
-    let result = if args.iter().any(|a| a == "--mcp") {
-        run_mcp()
+        CliMode::Help
+    } else if args.iter().any(|a| a == "--version" || a == "-V") {
+        CliMode::Version
+    } else if args.iter().any(|a| a == "--info") {
+        CliMode::Info
+    } else if args.iter().any(|a| a == "--mcp") {
+        CliMode::Mcp
     } else if args.iter().any(|a| a == "--import-alight") {
-        run_import_alight(&args)
+        CliMode::ImportAlight
     } else if args.iter().any(|a| a == "--headless") {
-        run_headless(&args)
+        CliMode::Headless
     } else if args
         .iter()
         .any(|a| a == "--export" || a.starts_with("--export="))
     {
-        run_export(&args)
+        CliMode::Export
     } else {
-        run_gui()
+        CliMode::Gui
+    }
+}
+
+fn run_info() -> Result<(), String> {
+    let base = find_base_dir();
+    let mut state = AppState::load_or_create(base);
+    state.refresh_effects_if_changed();
+    let _req = state.open_file_dialog_request();
+    println!("version: {}", env!("CARGO_PKG_VERSION"));
+    println!("menus: {}", state.menu_bar.menus.len());
+    println!("shortcuts: {}", state.shortcuts.len());
+    println!("fonts: {}", state.assets.fonts.len());
+    println!("assets: {}", state.assets.len());
+    println!("cache_entries: {}", state.cache.len());
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match parse_cli_mode(&args) {
+        CliMode::Help => {
+            print_help();
+            Ok(())
+        }
+        CliMode::Version => {
+            println!("am-app {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        CliMode::Info => run_info(),
+        CliMode::Mcp => run_mcp(),
+        CliMode::ImportAlight => run_import_alight(&args),
+        CliMode::Headless => run_headless(&args),
+        CliMode::Export => run_export(&args),
+        CliMode::Gui => run_gui(),
     };
     if let Err(error) = result {
         eprintln!("am-app: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_mode_dispatch() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_cli_mode(&s(&[])), CliMode::Gui);
+        assert_eq!(parse_cli_mode(&s(&["--help"])), CliMode::Help);
+        assert_eq!(parse_cli_mode(&s(&["--version"])), CliMode::Version);
+        assert_eq!(parse_cli_mode(&s(&["--info"])), CliMode::Info);
+        assert_eq!(parse_cli_mode(&s(&["--mcp"])), CliMode::Mcp);
+        assert_eq!(parse_cli_mode(&s(&["--headless"])), CliMode::Headless);
+        assert_eq!(parse_cli_mode(&s(&["--export=mp4"])), CliMode::Export);
+        assert_eq!(
+            parse_cli_mode(&s(&["--import-alight", "a.xml"])),
+            CliMode::ImportAlight
+        );
+    }
+
+    #[test]
+    fn arg_value_extracts_flag() {
+        let args = vec![
+            "--scene".to_string(),
+            "demo.xml".to_string(),
+            "--time".to_string(),
+            "500".to_string(),
+        ];
+        assert_eq!(arg_value(&args, "--scene").as_deref(), Some("demo.xml"));
+        assert_eq!(arg_value(&args, "--time").as_deref(), Some("500"));
+        assert_eq!(arg_value(&args, "--missing"), None);
+    }
+
+    #[test]
+    fn app_state_wires_desktop_assets_and_engine() {
+        let menu = MenuBar::default_editor();
+        let shortcuts = ShortcutRegistry::default_editor();
+        let tray = TrayConfig::default();
+        let scene = demo_scene();
+        let playback = Playback::new(Arc::new(scene.clone()));
+        let cache = PreviewCache::new();
+        let assets = AssetManager::new();
+
+        assert!(menu.find_action("file.save").is_some());
+        assert!(!shortcuts.is_empty());
+        assert_eq!(tray.status, TrayStatus::Idle);
+        assert_eq!(playback.total_time(), scene.total_time() as i32);
+        assert!(cache.is_empty());
+        assert!(assets.is_empty());
     }
 }

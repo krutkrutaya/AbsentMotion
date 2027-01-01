@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+am-assets = { path = "../am-assets" }
 am-core = { path = "../am-core" }
+am-desktop = { path = "../am-desktop" }
+am-engine = { path = "../am-engine" }
 am-render = { path = "../am-render" }
 am-ui = { path = "../am-ui" }
 am-mcp = { path = "../am-mcp" }
