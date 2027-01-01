@@ -73,6 +73,7 @@ version = "6.1.1-rust"
 dependencies = [
  "am-core",
  "am-render",
+ "tempfile",
 ]
 
 [[package]]

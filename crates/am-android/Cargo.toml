@@ -5,10 +5,16 @@ edition = { workspace = true }
 license = { workspace = true }
 publish = false
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [dependencies]
 am-core = { path = "../am-core" }
 am-render = { path = "../am-render", default-features = false }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [features]
 default = []
-compat = []
+compat = ["am-render/compat"]
