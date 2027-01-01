@@ -1127,4 +1127,88 @@ mod tests {
             "inverted layer should turn cyan: {inverted:?}"
         );
     }
+
+    #[test]
+    fn paint_holder_draws_strokes_over_the_layer() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="Paint" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="size" type="vec2" value="60,60" />
+    <paint>
+      <stroke color="#ffff0000" width="8" type="pen" points="-20,0,1;20,0,1" />
+    </paint>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let stroke = frame.pixel(50, 50);
+        assert!(
+            stroke[0] > 180 && stroke[1] < 80,
+            "paint stroke should show red over the green box: {stroke:?}"
+        );
+        let corner = frame.pixel(30, 70);
+        assert!(
+            corner[1] > 180 && corner[0] < 80,
+            "green box should remain where the stroke is absent: {corner:?}"
+        );
+    }
+
+    #[test]
+    fn brush_mask_keeps_only_the_painted_region() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="BrushMask" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="size" type="vec2" value="80,80" />
+    <brushMask>
+      <stroke color="#ffffffff" width="20" type="pen" points="0,-30,1;0,30,1" />
+    </brushMask>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let inside = frame.pixel(50, 50);
+        assert!(
+            inside[1] > 150,
+            "painted mask region should keep the green box: {inside:?}"
+        );
+        let outside = frame.pixel(25, 50);
+        assert!(
+            outside[1] < 40,
+            "unpainted region should be masked away: {outside:?}"
+        );
+    }
+
+    #[test]
+    fn inverted_brush_mask_cuts_the_painted_region() {
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="BrushMaskInv" width="100" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <shape id="1" label="Box" startTime="0" endTime="1000" fillType="color" s=".rect">
+    <transform><location value="50,50,0" /></transform>
+    <fillColor value="#ff00ff00" />
+    <property name="size" type="vec2" value="80,80" />
+    <brushMask invert="true">
+      <stroke color="#ffffffff" width="20" type="pen" points="0,-30,1;0,30,1" />
+    </brushMask>
+  </shape>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia(&scene, 0, 100, 100).unwrap();
+        let cut = frame.pixel(50, 50);
+        assert!(
+            cut[1] < 40,
+            "inverted mask should cut a hole where painted: {cut:?}"
+        );
+        let kept = frame.pixel(25, 50);
+        assert!(
+            kept[1] > 150,
+            "outside the painted stroke the layer should remain: {kept:?}"
+        );
+    }
 }

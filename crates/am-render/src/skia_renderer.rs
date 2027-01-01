@@ -395,6 +395,47 @@ fn draw_layer_content(
     blend: Option<BlendMode>,
     depth: usize,
 ) {
+    if let Some(mask) = layer.node.child("brushMask") {
+        if mask.get("on") != Some("false") {
+            let strokes: Vec<&am_core::XmlNode> = mask.children_named("stroke").collect();
+            if !strokes.is_empty() {
+                let inverted = mask.get("invert") == Some("true");
+                let mask_blend = if inverted {
+                    BlendMode::DstOut
+                } else {
+                    BlendMode::DstIn
+                };
+                // Content is rendered into a layer, then the stroke mask is composited
+                // over the whole layer with DstIn/DstOut so uncovered pixels become transparent.
+                canvas.save_layer_alpha(None::<Rect>, 255);
+                draw_layer_content_core(canvas, layer, options, time_ms, opacity, blend, depth);
+                let mut mask_paint = Paint::default();
+                mask_paint.set_blend_mode(mask_blend);
+                let rec = skia_safe::canvas::SaveLayerRec::default().paint(&mask_paint);
+                canvas.save_layer(&rec);
+                draw_stroke_list(canvas, &strokes, 1.0, None);
+                canvas.restore();
+                canvas.restore();
+                return;
+            }
+        }
+    }
+    draw_layer_content_core(canvas, layer, options, time_ms, opacity, blend, depth);
+    if let Some(paint_node) = layer.node.child("paint") {
+        let strokes: Vec<&am_core::XmlNode> = paint_node.children_named("stroke").collect();
+        draw_stroke_list(canvas, &strokes, opacity, blend);
+    }
+}
+
+fn draw_layer_content_core(
+    canvas: &skia_safe::Canvas,
+    layer: &Layer,
+    options: &SkiaRenderOptions,
+    time_ms: i32,
+    opacity: f32,
+    blend: Option<BlendMode>,
+    depth: usize,
+) {
     if layer.kind() == "text" && options.draw_text {
         draw_text_layer(canvas, layer, opacity, blend, options);
         return;
@@ -502,6 +543,15 @@ fn draw_drawing_layer(
     blend: Option<BlendMode>,
 ) {
     let strokes: Vec<&am_core::XmlNode> = layer.node.children_named("stroke").collect();
+    draw_stroke_list(canvas, &strokes, opacity, blend);
+}
+
+fn draw_stroke_list(
+    canvas: &skia_safe::Canvas,
+    strokes: &[&am_core::XmlNode],
+    opacity: f32,
+    blend: Option<BlendMode>,
+) {
     if strokes.is_empty() {
         return;
     }
