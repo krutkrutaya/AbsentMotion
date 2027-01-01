@@ -368,7 +368,7 @@ fn draw_layer_content(
     depth: usize,
 ) {
     if layer.kind() == "text" && options.draw_text {
-        draw_text_layer(canvas, layer, opacity, blend);
+        draw_text_layer(canvas, layer, opacity, blend, options);
         return;
     }
     if layer.kind() == "embedScene" {
@@ -959,7 +959,11 @@ fn load_video_image(rel: &str, base_dir: Option<&Path>, time_ms: i32) -> Option<
     Image::from_encoded(Data::new_copy(&png))
 }
 
-fn resolve_typeface(font_family: &str, font_attr: Option<&str>) -> Option<skia_safe::Typeface> {
+fn resolve_typeface(
+    font_family: &str,
+    font_attr: Option<&str>,
+    base_dir: Option<&Path>,
+) -> Option<skia_safe::Typeface> {
     let mgr = skia_safe::FontMgr::default();
     let style = skia_safe::FontStyle::default();
     let weight = font_attr
@@ -984,6 +988,22 @@ fn resolve_typeface(font_family: &str, font_attr: Option<&str>) -> Option<skia_s
         ),
         (None, false) => style,
     };
+
+    // Try local font file loading first
+    if let Some(base) = base_dir {
+        // Check if font_family looks like a file path or exists in fonts dirs
+        if let Some(font_path) = try_local_font_path(font_family, base) {
+            if let Some(tf) = load_typeface_from_file(&mgr, &font_path) {
+                return Some(tf);
+            }
+        }
+        // Also check base_dir/testdata/fonts and base_dir/fonts for matching family
+        if let Some(tf) = find_local_font_by_family(&mgr, font_family, base) {
+            return Some(tf);
+        }
+    }
+
+    // Fallback: system font matching
     let families: Vec<&str> = vec![font_family, "Arial", "Segoe UI", "Verdana", "DejaVu Sans"];
     for family in families {
         if let Some(typeface) = mgr.match_family_style(family, style.clone()) {
@@ -996,11 +1016,74 @@ fn resolve_typeface(font_family: &str, font_attr: Option<&str>) -> Option<skia_s
     mgr.legacy_make_typeface(None, style.clone())
 }
 
+fn try_local_font_path(name: &str, base: &Path) -> Option<std::path::PathBuf> {
+    let path = Path::new(name);
+    if path.extension().is_some_and(|e| {
+        matches!(
+            e.to_string_lossy().to_lowercase().as_str(),
+            "ttf" | "otf" | "ttc" | "woff" | "woff2"
+        )
+    }) {
+        if path.is_absolute() {
+            Some(path.to_path_buf())
+        } else {
+            Some(base.join(path))
+        }
+    } else {
+        None
+    }
+}
+
+fn load_typeface_from_file(mgr: &skia_safe::FontMgr, path: &Path) -> Option<skia_safe::Typeface> {
+    let bytes = std::fs::read(path).ok()?;
+    mgr.new_from_bytes(&bytes, None)
+}
+
+fn find_local_font_by_family(
+    mgr: &skia_safe::FontMgr,
+    family: &str,
+    base: &Path,
+) -> Option<skia_safe::Typeface> {
+    let font_dirs = [base.join("testdata/fonts"), base.join("fonts")];
+    let target = family.to_lowercase().replace(['-', '_'], "");
+    for dir in &font_dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.extension().is_some_and(|e| {
+                    matches!(
+                        e.to_string_lossy().to_lowercase().as_str(),
+                        "ttf" | "otf" | "ttc" | "woff" | "woff2"
+                    )
+                }) {
+                    continue;
+                }
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .replace(['-', '_'], "");
+                if stem == target {
+                    if let Some(tf) = load_typeface_from_file(mgr, &path) {
+                        return Some(tf);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn draw_text_layer(
     canvas: &skia_safe::Canvas,
     layer: &Layer,
     opacity: f32,
     blend: Option<BlendMode>,
+    options: &SkiaRenderOptions,
 ) {
     let text = layer
         .prop_text("text")
@@ -1032,13 +1115,33 @@ fn draw_text_layer(
         .unwrap_or(0.0);
     let align = layer.node.get("align").unwrap_or("center");
     let family_owned = layer.prop_text("fontFamily");
-    let font_family = layer
-        .node
-        .get("font")
-        .and_then(|v| v.split('?').next())
-        .or(family_owned.as_deref())
-        .unwrap_or("sans-serif");
-    let Some(typeface) = resolve_typeface(font_family, layer.node.get("font")) else {
+    let raw_font = layer.node.get("font").unwrap_or("");
+    let font_family = if raw_font.starts_with("googlefonts?") {
+        // Extract name= from googlefonts?name=Roboto&weight=700
+        raw_font
+            .split('&')
+            .find_map(|p| p.strip_prefix("name="))
+            .map(|s| {
+                s.replace("%20", " ")
+                    .split('&')
+                    .next()
+                    .unwrap_or(s)
+                    .to_string()
+            })
+            .unwrap_or_else(|| "sans-serif".to_string())
+    } else {
+        raw_font
+            .split('?')
+            .next()
+            .or(family_owned.as_deref())
+            .unwrap_or("sans-serif")
+            .to_string()
+    };
+    let Some(typeface) = resolve_typeface(
+        &font_family,
+        layer.node.get("font"),
+        options.base_dir.as_deref(),
+    ) else {
         return;
     };
     let font = skia_safe::Font::from_typeface(typeface, size);

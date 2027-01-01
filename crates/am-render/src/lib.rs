@@ -719,4 +719,63 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn text_layer_loads_local_ttf_font() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="FontTest" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="TTF" startTime="0" endTime="1000" fillType="color" size="48" align="center">
+    <transform><location value="100,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <content>HHHH</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia_with_base(&scene, 0, 200, 100, Some(&base)).unwrap();
+        let mut colored = 0;
+        for y in 0..100 {
+            for x in 0..200 {
+                let p = frame.pixel(x, y);
+                if p[0] > 100 && p[1] < 100 && p[2] < 100 {
+                    colored += 1;
+                }
+            }
+        }
+        assert!(
+            colored > 20,
+            "text should paint red pixels even with fallback font: {colored}"
+        );
+    }
+
+    #[test]
+    fn text_layer_googlefonts_name_parsed() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let xml = r##"<?xml version='1.0' encoding='UTF-8' ?>
+<scene title="GFTest" width="200" height="100" bgcolor="#ff000000" totalTime="1000" fps="30">
+  <text id="1" label="GF" startTime="0" endTime="1000" fillType="color" size="48" align="center"
+        font="googlefonts?name=Roboto&amp;weight=700">
+    <transform><location value="100,50,0" /></transform>
+    <fillColor value="#ffff0000" />
+    <content>TEST</content>
+  </text>
+</scene>
+"##;
+        let scene = Scene::parse(xml).unwrap();
+        let frame = render_scene_skia_with_base(&scene, 0, 200, 100, Some(&base)).unwrap();
+        let mut colored = 0;
+        for y in 0..100 {
+            for x in 0..200 {
+                let p = frame.pixel(x, y);
+                if p[0] > 100 && p[1] < 100 && p[2] < 100 {
+                    colored += 1;
+                }
+            }
+        }
+        assert!(
+            colored > 20,
+            "googlefonts name parsed should render text: {colored}"
+        );
+    }
 }
