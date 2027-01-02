@@ -1,6 +1,7 @@
 //! `am-assets` — font loading, effect catalog hot-reload, and asset bundle management.
 
 pub mod archive;
+pub mod audio_sfx_lib;
 pub mod brushes;
 pub mod compat;
 pub mod effects;
