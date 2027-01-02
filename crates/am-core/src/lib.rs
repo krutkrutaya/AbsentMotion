@@ -3,10 +3,14 @@ pub mod audio;
 pub mod beat_link;
 pub mod bone_dynamics;
 pub mod color;
+pub mod color_grade;
 pub mod easing;
 pub mod effects;
+pub mod expressions;
 pub mod layers_ops;
+pub mod math2d;
 pub mod motion_track;
+pub mod path2d;
 pub mod presets;
 pub mod recovery;
 pub mod scene;
@@ -24,10 +28,17 @@ pub use audio::{decode_audio, mix_scene_audio, Wav};
 pub use beat_link::BeatTrack;
 pub use bone_dynamics::{BoneChain, BoneNode, DynamicsParams};
 pub use color::{format_color, lerp_color, parse_color};
+pub use color_grade::{
+    hsv_to_rgb, linear_rgb_to_oklab, linear_to_srgb, rgb_to_hsv, srgb_to_linear, GradeParams,
+    Histogram, Lut3D, RgbaF,
+};
 pub use easing::Easing;
 pub use effects::{EffectCatalog, EffectDef, EffectParam};
+pub use expressions::{eval_expression, ExprContext, MAX_EXPR_DEPTH, MAX_EXPR_TOKENS};
 pub use layers_ops::{set_layer_parent, shift_layer_time, split_layer_at, trim_layer};
+pub use math2d::{Mat3, Mat4, Quat, Vec3};
 pub use motion_track::{smooth_track, track_patch_sad, GrayFrame, TrackSample};
+pub use path2d::{FillRule, Path2D, PathCmd, Point2, Rect2};
 pub use presets::{PresetItem, PresetKind, PresetLibrary};
 pub use recovery::{CheckpointInfo, RecoveryManager};
 pub use scene::{Layer, Scene, LAYER_TAGS};
