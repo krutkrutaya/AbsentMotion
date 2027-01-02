@@ -1,5 +1,6 @@
 //! `am-ai` — AI pipeline descriptors, model registry, and runtime probe (feature `compat`).
 
+pub mod caption_align;
 pub mod captions;
 pub mod models;
 pub mod pipeline_runner;
