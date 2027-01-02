@@ -9,7 +9,12 @@ use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
 };
 use am_ui::{
-    filter_effects, AppWindow, BlendMode, ComponentHandle, HomeTab, Image, KeyframeMarker,
+    export_preset_ui::{builtin_export_presets, UiExportPreset},
+    filter_effects,
+    notification_feed::{NoticeSeverity, NotificationFeed},
+    ruler_format::{format_ruler_label, RulerFormat},
+    timeline_snap::{SnapEngine, SnapSource},
+    AppWindow, BlendMode, ComponentHandle, ExportPresetItem, HomeTab, Image, KeyframeMarker,
     LayerItem, ModelRc, ProjectCard, Rgba8Pixel, ScreenTab, SharedPixelBuffer, TimelineViewState,
     UndoStack, VecModel,
 };
@@ -57,6 +62,11 @@ struct AppState {
     keyframes: Vec<UiKeyframe>,
     selected_keyframe: Option<String>,
     next_kf_id: u64,
+    snap_engine: SnapEngine,
+    ruler_format: RulerFormat,
+    export_presets: Vec<UiExportPreset>,
+    selected_export_preset_id: String,
+    notifications: NotificationFeed,
     status: String,
 }
 
@@ -146,6 +156,11 @@ impl AppState {
             keyframes: Vec::new(),
             selected_keyframe: None,
             next_kf_id: 1,
+            snap_engine: SnapEngine::default(),
+            ruler_format: RulerFormat::Timecode,
+            export_presets: builtin_export_presets(),
+            selected_export_preset_id: "yt_1080p60".to_string(),
+            notifications: NotificationFeed::new(32),
             status,
         }
     }
@@ -634,7 +649,60 @@ impl AppState {
         } else {
             0.0
         };
-        self.time_ms = (ratio * total).round() as i32;
+        let raw_ms = (ratio * total).round() as i32;
+        self.snap_engine.clear();
+        for kf in &self.keyframes {
+            self.snap_engine.add_target(kf.time_ms, SnapSource::Marker);
+        }
+        let step_ms = (1000.0 / self.scene.fps().max(1) as f32).round() as i32;
+        self.snap_engine.grid_step_ms = Some(step_ms.max(1));
+        self.time_ms = self.snap_engine.snap(raw_ms).time_ms.clamp(0, total as i32);
+    }
+
+    fn toggle_snap(&mut self) {
+        self.snap_engine.enabled = !self.snap_engine.enabled;
+        let msg = if self.snap_engine.enabled {
+            "timeline snap enabled"
+        } else {
+            "timeline snap disabled"
+        };
+        self.notifications.push(
+            NoticeSeverity::Info,
+            "Snap",
+            msg,
+            self.time_ms.max(0) as u64,
+        );
+        self.status = msg.to_string();
+    }
+
+    fn cycle_ruler_format(&mut self) {
+        self.ruler_format = match self.ruler_format {
+            RulerFormat::Timecode => RulerFormat::Frames,
+            RulerFormat::Frames => RulerFormat::Seconds,
+            RulerFormat::Seconds => RulerFormat::Milliseconds,
+            RulerFormat::Milliseconds => RulerFormat::Timecode,
+        };
+        self.status = format!("ruler format: {}", self.ruler_format_label());
+    }
+
+    fn ruler_format_label(&self) -> &'static str {
+        match self.ruler_format {
+            RulerFormat::Timecode => "TC",
+            RulerFormat::Frames => "FR",
+            RulerFormat::Seconds => "SEC",
+            RulerFormat::Milliseconds => "MS",
+        }
+    }
+
+    fn select_export_preset(&mut self, id: &str) {
+        if let Some(p) = self.export_presets.iter().find(|p| p.id == id) {
+            self.selected_export_preset_id = p.id.clone();
+            let est = p.estimate_size_mib(self.scene.total_time().max(1) as u64);
+            self.status = format!(
+                "preset {} ({}x{}, ~{est:.2} MiB)",
+                p.label, p.width, p.height
+            );
+        }
     }
 
     fn pick_layer(&mut self, id: &str) {
@@ -946,26 +1014,67 @@ fn update_preview(window: &AppWindow, state: &mut AppState) {
 fn update_ui(window: &AppWindow, state: &mut AppState) {
     window.set_project_title(state.scene.title().into());
     window.set_playing(state.playing);
+    window.set_snap_enabled(state.snap_engine.enabled);
+    window.set_ruler_format_label(state.ruler_format_label().into());
     window.set_active_screen(state.active_screen.as_str().into());
     window.set_can_undo(state.undo_stack.can_undo());
     window.set_can_redo(state.undo_stack.can_redo());
     window.set_timeline_zoom(state.timeline_view.zoom);
     window.set_effect_items(state.effects_model.clone());
     let total = state.scene.total_time().max(1);
-    let max_frames = (state.scene.fps().max(1) as f32 * total as f32 / 1000.0).max(1.0);
+    let fps = state.scene.fps().max(1) as f32;
+    let max_frames = (fps * total as f32 / 1000.0).max(1.0);
     let frame = state.scene.frame_at(state.time_ms).max(0) as f32;
+    let preset_items: Vec<ExportPresetItem> = state
+        .export_presets
+        .iter()
+        .map(|p| {
+            let est = p.estimate_size_mib(total as u64);
+            ExportPresetItem {
+                id: p.id.clone().into(),
+                label: p.label.clone().into(),
+                meta: format!(
+                    "{} · {}x{} · ~{est:.1} MiB",
+                    p.aspect_label(),
+                    p.width,
+                    p.height
+                )
+                .into(),
+                selected: p.id == state.selected_export_preset_id,
+            }
+        })
+        .collect();
+    window.set_export_preset_items(ModelRc::new(VecModel::from(preset_items)));
+    let summary = state
+        .export_presets
+        .iter()
+        .find(|p| p.id == state.selected_export_preset_id)
+        .map(|p| {
+            let est = p.estimate_size_mib(total as u64);
+            format!(
+                "Selected: {} ({}x{} @ {} fps, {}, ~{est:.2} MiB)",
+                p.label, p.width, p.height, p.fps, p.container,
+            )
+        })
+        .unwrap_or_default();
+    window.set_preset_summary(summary.into());
     window.set_total_frames(max_frames);
     window.set_current_frame(frame);
-    window.set_time_label(format!("{} / {} ms", state.time_ms, total).into());
+    let cur_lbl = format_ruler_label(state.time_ms, fps, state.ruler_format);
+    let tot_lbl = format_ruler_label(total.min(i32::MAX as u32) as i32, fps, state.ruler_format);
+    window.set_time_label(format!("{cur_lbl} / {tot_lbl}").into());
     update_layers_and_effects(window, state);
     update_preview(window, state);
 }
 
 fn update_playback(window: &AppWindow, state: &mut AppState) {
     let total = state.scene.total_time().max(1);
+    let fps = state.scene.fps().max(1) as f32;
     let frame = state.scene.frame_at(state.time_ms).max(0) as f32;
     window.set_current_frame(frame);
-    window.set_time_label(format!("{} / {} ms", state.time_ms, total).into());
+    let cur_lbl = format_ruler_label(state.time_ms, fps, state.ruler_format);
+    let tot_lbl = format_ruler_label(total.min(i32::MAX as u32) as i32, fps, state.ruler_format);
+    window.set_time_label(format!("{cur_lbl} / {tot_lbl}").into());
     update_preview(window, state);
 }
 
@@ -1330,6 +1439,30 @@ fn run_gui() -> Result<(), String> {
         let weak = weak.clone();
         window.on_keyframe_picked(move |id| {
             state.borrow_mut().pick_keyframe(&id);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_toggle_snap(move || {
+            state.borrow_mut().toggle_snap();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_cycle_ruler_format(move || {
+            state.borrow_mut().cycle_ruler_format();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_export_preset_selected(move |id| {
+            state.borrow_mut().select_export_preset(&id);
             refresh(&weak, &state);
         });
     }
