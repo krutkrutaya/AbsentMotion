@@ -7,6 +7,7 @@ pub mod effects;
 pub mod font_metrics;
 pub mod fonts;
 pub mod manager;
+pub mod texture_pack;
 
 pub use archive::{sanitize_bundle_path, BundleFile, BundleManifest, MAX_BUNDLE_ENTRIES};
 pub use brushes::{interpolate_dabs, BrushDab, BrushPreset, BrushTip};
