@@ -3,7 +3,10 @@
 pub mod drawing;
 pub mod editor_state;
 pub mod effect_browser;
+pub mod export_state;
+pub mod home_state;
 pub mod keyframe_editor;
+pub mod layer_tools;
 pub mod theme;
 
 pub use drawing::{BrushStyle, DrawTool, DrawingSession, Stroke, StrokeBounds, StrokePoint};
@@ -11,7 +14,12 @@ pub use editor_state::{
     filter_effects, BlendMode, EditorPanel, HomeTab, ScreenTab, TimelineViewState, UndoStack,
 };
 pub use effect_browser::{BrowserEffect, EffectBrowserState, EffectCategory};
+pub use export_state::{ExportDialogState, ExportFormatTab, ResolutionOption};
+pub use home_state::{HomeBrowserState, HomeProjectEntry, ProjectSort};
 pub use keyframe_editor::{cubic_bezier_y, CurvePreset, EditorKeyframe, KeyframeEditor};
+pub use layer_tools::{
+    align_layers, distribute_layers, AlignOp, DistributeOp, LayerBox, LayerSelection, MaskMode,
+};
 pub use theme::{Argb, ThemePalette, ACCENT_PRESETS};
 
 slint::include_modules!();
