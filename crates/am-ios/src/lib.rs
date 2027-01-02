@@ -2,6 +2,7 @@
 
 pub mod engine;
 pub mod ffi;
+pub mod lifecycle;
 pub mod metal;
 
 pub use engine::IosEngine;
