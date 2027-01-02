@@ -3,6 +3,7 @@
 pub mod ae_keyframes;
 pub mod aep;
 pub mod fla;
+pub mod fla_symbols;
 
 pub use aep::{import_ae_json, AeLayer, AeProjectJson};
 pub use fla::{parse_dom_document, parse_fla_archive, FlaDocument, FlaLayer};
