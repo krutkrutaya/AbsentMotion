@@ -13,17 +13,23 @@
 
 pub mod asset_pipeline;
 pub mod audio;
+pub mod audio_dsp;
 pub mod audio_fx;
 pub mod cache;
+pub mod color_pipeline;
 pub mod compositor;
 pub mod export;
 pub mod export_plan;
 pub mod export_preset;
 pub mod frame_server;
+pub mod job_scheduler;
 pub mod loop_runner;
 pub mod media_proxy;
+pub mod muxer_config;
+pub mod pass_scheduler;
 pub mod playback;
 pub mod render_graph;
+pub mod timecode;
 pub mod timeline;
 pub mod track_actions;
 pub mod waveform;
