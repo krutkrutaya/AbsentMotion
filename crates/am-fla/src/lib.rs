@@ -1,5 +1,6 @@
 //! `am-fla` — `.fla` archive and After Effects JSON importers producing [`am_core::Scene`].
 
+pub mod ae_keyframes;
 pub mod aep;
 pub mod fla;
 
