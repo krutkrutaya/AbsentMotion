@@ -5,6 +5,7 @@ pub mod audio_sfx_lib;
 pub mod brushes;
 pub mod compat;
 pub mod effects;
+pub mod font_catalog;
 pub mod font_metrics;
 pub mod fonts;
 pub mod manager;
