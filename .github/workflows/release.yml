@@ -32,11 +32,25 @@ jobs:
           else
             cargo build --release --locked -p am-app
           fi
-      - name: Upload Linux binary
+      - name: Package Linux archive
+        run: |
+          PKG="build/AbsentMotion-linux-${{ matrix.flavor }}"
+          mkdir -p "$PKG"
+          cp target/release/am-app "$PKG/absentmotion"
+          cat > "$PKG/absentmotion.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=AbsentMotion
+          Exec=absentmotion
+          Type=Application
+          Categories=AudioVideo;Video;
+          Terminal=false
+          EOF
+          tar -C build -czf "build/AbsentMotion-linux-${{ matrix.flavor }}.tar.gz" "AbsentMotion-linux-${{ matrix.flavor }}"
+      - name: Upload Linux package
         uses: actions/upload-artifact@v4
         with:
           name: AbsentMotion-linux-${{ matrix.flavor }}
-          path: target/release/am-app
+          path: build/AbsentMotion-linux-${{ matrix.flavor }}.tar.gz
 
   desktop-windows:
     name: Windows (${{ matrix.flavor }})
@@ -56,8 +70,133 @@ jobs:
           } else {
             cargo build --release --locked -p am-app
           }
-      - name: Upload Windows binary
+      - name: Package Windows archive
+        shell: pwsh
+        run: |
+          $pkg = "build/AbsentMotion-windows-${{ matrix.flavor }}"
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Copy-Item target/release/am-app.exe "$pkg/AbsentMotion.exe"
+          Compress-Archive -Path "$pkg/*" -DestinationPath "$pkg.zip" -Force
+      - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
           name: AbsentMotion-windows-${{ matrix.flavor }}
-          path: target/release/am-app.exe
+          path: build/AbsentMotion-windows-${{ matrix.flavor }}.zip
+
+  android-release:
+    name: Android (${{ matrix.flavor }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [foss, compat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27b
+          add-to-path: true
+      - uses: Swatinem/rust-cache@v2
+      - name: Build am-android (${{ matrix.flavor }})
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang
+        run: |
+          if [ "${{ matrix.flavor }}" = "compat" ]; then
+            cargo build --release --locked --target aarch64-linux-android -p am-android --features compat
+          else
+            cargo build --release --locked --target aarch64-linux-android -p am-android
+          fi
+      - name: Stage Android bundle (${{ matrix.flavor }})
+        run: |
+          if [ "${{ matrix.flavor }}" = "compat" ]; then
+            MIN_SDK=26
+            PKG_ID="com.absentmotion.app.compat"
+            LABEL="AbsentMotion Compat"
+          else
+            MIN_SDK=33
+            PKG_ID="com.absentmotion.app"
+            LABEL="AbsentMotion"
+          fi
+          OUT="build/android-${{ matrix.flavor }}"
+          mkdir -p "$OUT/jniLibs/arm64-v8a"
+          cp target/aarch64-linux-android/release/libam_android.so "$OUT/jniLibs/arm64-v8a/libam_android.so"
+          cat > "$OUT/AndroidManifest.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$PKG_ID">
+            <uses-sdk android:minSdkVersion="$MIN_SDK" android:targetSdkVersion="37" />
+            <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+            <application android:label="$LABEL" android:hasCode="false" android:extractNativeLibs="true">
+              <activity android:name="android.app.NativeActivity" android:exported="true">
+                <meta-data android:name="android.app.lib_name" android:value="am_android" />
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          tar -C build -czf "build/AbsentMotion-android-${{ matrix.flavor }}.tar.gz" "android-${{ matrix.flavor }}"
+      - name: Upload Android bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: AbsentMotion-android-${{ matrix.flavor }}
+          path: build/AbsentMotion-android-${{ matrix.flavor }}.tar.gz
+
+  ios-release:
+    name: iOS (${{ matrix.flavor }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [foss, compat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build am-ios (${{ matrix.flavor }})
+        run: |
+          if [ "${{ matrix.flavor }}" = "compat" ]; then
+            cargo build --release --locked --target aarch64-apple-ios -p am-ios --features compat
+          else
+            cargo build --release --locked --target aarch64-apple-ios -p am-ios
+          fi
+      - name: Stage iOS 17+ bundle (${{ matrix.flavor }})
+        run: |
+          if [ "${{ matrix.flavor }}" = "compat" ]; then
+            BUNDLE_ID="com.absentmotion.app.compat"
+            METHOD="app-store"
+          else
+            BUNDLE_ID="com.absentmotion.app"
+            METHOD="ad-hoc"
+          fi
+          OUT="build/ios-${{ matrix.flavor }}"
+          mkdir -p "$OUT"
+          cp target/aarch64-apple-ios/release/libam_ios.a "$OUT/libam_ios.a"
+          cat > "$OUT/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleDisplayName</key><string>AbsentMotion</string>
+            <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+            <key>MinimumOSVersion</key><string>17.0</string>
+            <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>metal</string></array>
+          </dict></plist>
+          EOF
+          cat > "$OUT/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>$METHOD</string>
+            <key>stripSwiftSymbols</key><true/>
+          </dict></plist>
+          EOF
+          tar -C build -czf "build/AbsentMotion-ios-${{ matrix.flavor }}.tar.gz" "ios-${{ matrix.flavor }}"
+      - name: Upload iOS bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: AbsentMotion-ios-${{ matrix.flavor }}
+          path: build/AbsentMotion-ios-${{ matrix.flavor }}.tar.gz
