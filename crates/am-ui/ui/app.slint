@@ -1,9 +1,9 @@
 import { AmTheme } from "theme.slint";
-import { LayerItem, ProjectCard, TopToolbar, LayersPanel, PropertiesPanel, TimelinePanel } from "editor.slint";
+import { LayerItem, KeyframeMarker, ProjectCard, TopToolbar, LayersPanel, PropertiesPanel, TimelinePanel } from "editor.slint";
 import { HomeScreen } from "home.slint";
 import { ExportDialog } from "export_dialog.slint";
 
-export { LayerItem, ProjectCard }
+export { LayerItem, KeyframeMarker, ProjectCard }
 
 export component AppWindow inherits Window {
     title: "AbsentMotion (Rust)";
@@ -20,13 +20,18 @@ export component AppWindow inherits Window {
     in property <string> time-label;
     in property <float> timeline-zoom: 1.0;
     in property <[LayerItem]> layer-items;
+    in property <[KeyframeMarker]> keyframe-markers;
     in property <[string]> effect-items;
     in property <[ProjectCard]> project-cards;
     in property <string> selected-effect;
+    in property <string> effect-search;
     in property <string> selected-layer-label;
     in property <string> transform-summary: "Select a layer to inspect";
     in property <float> selected-layer-opacity: 1.0;
     in property <string> selected-layer-blend: "normal";
+    in property <string> selected-layer-shape: ".rect";
+    in property <string> selected-layer-text;
+    in property <bool> selected-layer-shadow: false;
     in property <string> inspector-tab: "transform";
     in property <string> home-tab: "projects";
     in property <string> active-screen: "editor";
@@ -44,6 +49,9 @@ export component AppWindow inherits Window {
     callback reset-playhead();
     callback layer-picked(string);
     callback effect-picked(string);
+    callback effect-search-changed(string);
+    callback add-keyframe();
+    callback keyframe-picked(string);
     callback export-png();
     callback export-gif();
     callback export-mp4();
@@ -61,6 +69,13 @@ export component AppWindow inherits Window {
     callback opacity-changed(float);
     callback color-selected(string);
     callback blend-selected(string);
+    callback shape-selected(string);
+    callback shape-size-delta(float);
+    callback text-changed(string);
+    callback text-size-delta(float);
+    callback border-width-delta(float);
+    callback border-color-selected(string);
+    callback shadow-toggled();
     callback inspector-tab-selected(string);
     callback home-tab-selected(string);
     callback undo();
@@ -153,24 +168,37 @@ export component AppWindow inherits Window {
                 PropertiesPanel {
                     effect-items: root.effect-items;
                     selected-effect: root.selected-effect;
+                    effect-search: root.effect-search;
                     selected-layer-label: root.selected-layer-label;
                     transform-summary: root.transform-summary;
                     selected-layer-opacity: root.selected-layer-opacity;
                     selected-layer-blend: root.selected-layer-blend;
+                    selected-layer-shape: root.selected-layer-shape;
+                    selected-layer-text: root.selected-layer-text;
+                    selected-layer-shadow: root.selected-layer-shadow;
                     inspector-tab: root.inspector-tab;
                     inspector-tab-selected(t) => { root.inspector-tab-selected(t); }
                     effect-picked(e) => { root.effect-picked(e); }
+                    effect-search-changed(q) => { root.effect-search-changed(q); }
                     nudge-layer(dx, dy) => { root.nudge-layer(dx, dy); }
                     scale-layer(ds) => { root.scale-layer(ds); }
                     rotate-layer(dr) => { root.rotate-layer(dr); }
                     opacity-changed(o) => { root.opacity-changed(o); }
                     color-selected(c) => { root.color-selected(c); }
                     blend-selected(b) => { root.blend-selected(b); }
+                    shape-selected(s) => { root.shape-selected(s); }
+                    shape-size-delta(d) => { root.shape-size-delta(d); }
+                    text-changed(t) => { root.text-changed(t); }
+                    text-size-delta(d) => { root.text-size-delta(d); }
+                    border-width-delta(d) => { root.border-width-delta(d); }
+                    border-color-selected(c) => { root.border-color-selected(c); }
+                    shadow-toggled => { root.shadow-toggled(); }
                 }
             }
 
             TimelinePanel {
                 layer-items: root.layer-items;
+                keyframe-markers: root.keyframe-markers;
                 playing: root.playing;
                 current-frame: root.current-frame;
                 total-frames: root.total-frames;
@@ -180,6 +208,8 @@ export component AppWindow inherits Window {
                 step-prev-frame => { root.step-prev-frame(); }
                 step-next-frame => { root.step-next-frame(); }
                 reset-playhead => { root.reset-playhead(); }
+                add-keyframe => { root.add-keyframe(); }
+                keyframe-picked(id) => { root.keyframe-picked(id); }
                 timeline-changed(v) => { root.timeline-changed(v); }
                 zoom-changed(z) => { root.zoom-changed(z); }
                 layer-picked(id) => { root.layer-picked(id); }

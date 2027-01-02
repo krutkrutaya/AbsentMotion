@@ -1,4 +1,4 @@
-import { Button, Slider } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, Slider } from "std-widgets.slint";
 import { AmTheme } from "theme.slint";
 
 export component MoveTransformPanel inherits VerticalLayout {
@@ -142,5 +142,152 @@ export component BlendingPanel inherits VerticalLayout {
             vertical-alignment: center;
         }
         TouchArea { clicked => { root.blend-selected(mode); } }
+    }
+}
+
+export component EditShapePanel inherits VerticalLayout {
+    in property <string> active-shape: ".rect";
+
+    callback shape-selected(string);
+    callback shape-size-delta(float);
+
+    spacing: 6px;
+
+    Text { text: "Shape Type"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+
+    for shape in [".rect", ".roundrect", ".circle", ".star", ".triangle", ".pentagon"] : Rectangle {
+        height: 26px;
+        border-radius: 4px;
+        background: root.active-shape == shape ? AmTheme.accent-deep : AmTheme.panel-inset;
+        border-width: root.active-shape == shape ? 1px : 0px;
+        border-color: AmTheme.accent;
+
+        Text {
+            text: shape;
+            color: AmTheme.on-dark;
+            x: 10px;
+            vertical-alignment: center;
+        }
+        TouchArea { clicked => { root.shape-selected(shape); } }
+    }
+
+    Text { text: "Size"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { text: "-20"; clicked => { root.shape-size-delta(-20.0); } }
+        Button { text: "-5"; clicked => { root.shape-size-delta(-5.0); } }
+        Button { text: "+5"; clicked => { root.shape-size-delta(5.0); } }
+        Button { text: "+20"; clicked => { root.shape-size-delta(20.0); } }
+    }
+}
+
+export component EditTextPanel inherits VerticalLayout {
+    in-out property <string> text-content;
+
+    callback text-changed(string);
+    callback text-size-delta(float);
+
+    spacing: 6px;
+
+    Text { text: "Text Content"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+
+    LineEdit {
+        placeholder-text: "Enter text...";
+        text: root.text-content;
+        edited(value) => { root.text-changed(value); }
+    }
+
+    Text { text: "Font Size"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { text: "-4"; clicked => { root.text-size-delta(-4.0); } }
+        Button { text: "-1"; clicked => { root.text-size-delta(-1.0); } }
+        Button { text: "+1"; clicked => { root.text-size-delta(1.0); } }
+        Button { text: "+4"; clicked => { root.text-size-delta(4.0); } }
+    }
+}
+
+export component BorderShadowPanel inherits VerticalLayout {
+    in property <bool> shadow-enabled: false;
+
+    callback border-width-delta(float);
+    callback shadow-toggled();
+    callback border-color-selected(string);
+
+    spacing: 6px;
+
+    Text { text: "Border Width"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px;
+        Button { text: "-2"; clicked => { root.border-width-delta(-2.0); } }
+        Button { text: "-1"; clicked => { root.border-width-delta(-1.0); } }
+        Button { text: "+1"; clicked => { root.border-width-delta(1.0); } }
+        Button { text: "+2"; clicked => { root.border-width-delta(2.0); } }
+    }
+
+    Text { text: "Border Color"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            height: 24px; horizontal-stretch: 1; border-radius: 4px; background: #ffffff;
+            TouchArea { clicked => { root.border-color-selected("#ffffffff"); } }
+        }
+        Rectangle {
+            height: 24px; horizontal-stretch: 1; border-radius: 4px; background: #000000;
+            TouchArea { clicked => { root.border-color-selected("#ff000000"); } }
+        }
+        Rectangle {
+            height: 24px; horizontal-stretch: 1; border-radius: 4px; background: #ff8f66;
+            TouchArea { clicked => { root.border-color-selected("#ffff8f66"); } }
+        }
+        Rectangle {
+            height: 24px; horizontal-stretch: 1; border-radius: 4px; background: #6db8ff;
+            TouchArea { clicked => { root.border-color-selected("#ff6db8ff"); } }
+        }
+    }
+
+    Text { text: "Drop Shadow"; color: AmTheme.on-dark-dim; font-size: 11px; font-weight: 600; }
+    Button {
+        text: root.shadow-enabled ? "Shadow: ON" : "Shadow: OFF";
+        clicked => { root.shadow-toggled(); }
+    }
+}
+
+export component EffectBrowserPanel inherits VerticalLayout {
+    in property <[string]> effect-items;
+    in property <string> selected-effect;
+    in-out property <string> search-query;
+
+    callback search-changed(string);
+    callback effect-picked(string);
+
+    spacing: 6px;
+
+    LineEdit {
+        placeholder-text: "Search effects...";
+        text: root.search-query;
+        edited(value) => { root.search-changed(value); }
+    }
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 4px;
+            for effect in root.effect-items : Rectangle {
+                height: 28px;
+                background: root.selected-effect == effect ? AmTheme.accent-deep : AmTheme.panel-inset;
+                border-radius: 4px;
+                border-width: root.selected-effect == effect ? 1px : 0px;
+                border-color: AmTheme.accent;
+                Text {
+                    text: effect;
+                    color: AmTheme.on-dark;
+                    x: 8px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea { clicked => { root.effect-picked(effect); } }
+            }
+        }
     }
 }

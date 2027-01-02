@@ -9,8 +9,9 @@ use am_render::{
     export_frames, ExportFormat, ExportSettings, FrameBuffer, FrameSource, HybridRenderer,
 };
 use am_ui::{
-    AppWindow, BlendMode, ComponentHandle, HomeTab, Image, LayerItem, ModelRc, ProjectCard,
-    Rgba8Pixel, ScreenTab, SharedPixelBuffer, TimelineViewState, UndoStack, VecModel,
+    filter_effects, AppWindow, BlendMode, ComponentHandle, HomeTab, Image, KeyframeMarker,
+    LayerItem, ModelRc, ProjectCard, Rgba8Pixel, ScreenTab, SharedPixelBuffer, TimelineViewState,
+    UndoStack, VecModel,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PREVIEW_WIDTH: u32 = 640;
 const PREVIEW_HEIGHT: u32 = 360;
+
+#[derive(Debug, Clone)]
+struct UiKeyframe {
+    id: String,
+    layer_id: i64,
+    time_ms: i32,
+}
 
 struct AppState {
     base_dir: PathBuf,
@@ -43,7 +51,12 @@ struct AppState {
     playing: bool,
     selected_layer: Option<i64>,
     selected_effect: Option<String>,
+    effect_search: String,
+    all_effects: Vec<String>,
     effects_model: ModelRc<slint::SharedString>,
+    keyframes: Vec<UiKeyframe>,
+    selected_keyframe: Option<String>,
+    next_kf_id: u64,
     status: String,
 }
 
@@ -101,11 +114,9 @@ impl AppState {
             assets.fonts.len(),
             shortcuts.len(),
         );
-        let effects: Vec<slint::SharedString> = catalog
-            .effects
-            .iter()
-            .map(|e| e.id.clone().into())
-            .collect();
+        let all_effects: Vec<String> = catalog.effects.iter().map(|e| e.id.clone()).collect();
+        let effects: Vec<slint::SharedString> =
+            all_effects.iter().cloned().map(Into::into).collect();
         let effects_model = ModelRc::new(VecModel::from(effects));
         Self {
             base_dir,
@@ -129,7 +140,12 @@ impl AppState {
             playing: false,
             selected_layer: None,
             selected_effect: None,
+            effect_search: String::new(),
+            all_effects,
             effects_model,
+            keyframes: Vec::new(),
+            selected_keyframe: None,
+            next_kf_id: 1,
             status,
         }
     }
@@ -138,6 +154,183 @@ impl AppState {
         self.playback = Playback::new(Arc::new(self.scene.clone()));
         self.cache.clear();
         self.undo_stack.clear();
+        self.keyframes.clear();
+        self.selected_keyframe = None;
+    }
+
+    fn rebuild_effects_model(&mut self) {
+        let filtered: Vec<slint::SharedString> =
+            filter_effects(&self.all_effects, &self.effect_search)
+                .into_iter()
+                .map(|id| id.to_string().into())
+                .collect();
+        self.effects_model = ModelRc::new(VecModel::from(filtered));
+    }
+
+    fn set_effect_search(&mut self, query: &str) {
+        self.effect_search = query.to_string();
+        self.rebuild_effects_model();
+    }
+
+    fn set_selected_layer_shape(&mut self, shape: &str) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        self.push_undo();
+        if self.scene.set_layer_attr(layer_id, "s", Some(shape)) {
+            self.status = format!("shape {shape} on layer {layer_id}");
+        }
+    }
+
+    fn adjust_selected_layer_size(&mut self, delta: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        self.push_undo();
+        let next = (200.0 + delta).clamp(16.0, 2000.0);
+        let val = format!("{next:.1},{next:.1}");
+        if self
+            .scene
+            .set_layer_property(layer_id, "size", "vec2", &val)
+        {
+            self.status = format!("size {next:.0}px on layer {layer_id}");
+        }
+    }
+
+    fn set_selected_layer_text(&mut self, text: &str) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        self.push_undo();
+        if let Some(node) = self.scene.layer_node_mut(layer_id) {
+            let mut content = XmlNode::new("content");
+            content.text = text.to_string();
+            *node = node.with_child("content", Some(content));
+            self.status = format!("updated text on layer {layer_id}");
+        }
+    }
+
+    fn adjust_selected_layer_font_size(&mut self, delta: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let current = self
+            .scene
+            .layer_node(layer_id)
+            .and_then(|n| n.get("size"))
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(24.0);
+        let next = (current + delta).clamp(8.0, 256.0);
+        self.push_undo();
+        if self
+            .scene
+            .set_layer_attr(layer_id, "size", Some(&format!("{next:.1}")))
+        {
+            self.status = format!("font size {next:.0}px on layer {layer_id}");
+        }
+    }
+
+    fn adjust_selected_layer_border(&mut self, delta: f32) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let current = self
+            .scene
+            .layer_node(layer_id)
+            .and_then(|n| n.child("border"))
+            .and_then(|b| b.get("width"))
+            .and_then(|w| w.parse::<f32>().ok())
+            .unwrap_or(0.0);
+        let next = (current + delta).clamp(0.0, 64.0);
+        self.push_undo();
+        if let Some(node) = self.scene.layer_node_mut(layer_id) {
+            let border = node
+                .child("border")
+                .cloned()
+                .unwrap_or_else(|| XmlNode::new("border"))
+                .with_attr("width", &format!("{next:.1}"));
+            *node = node.with_child("border", Some(border));
+            self.status = format!("border width {next:.0}px on layer {layer_id}");
+        }
+    }
+
+    fn set_selected_layer_border_color(&mut self, hex: &str) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        self.push_undo();
+        if let Some(node) = self.scene.layer_node_mut(layer_id) {
+            let border = node
+                .child("border")
+                .cloned()
+                .unwrap_or_else(|| XmlNode::new("border"))
+                .with_attr("color", hex);
+            *node = node.with_child("border", Some(border));
+            self.status = format!("border color {hex} on layer {layer_id}");
+        }
+    }
+
+    fn toggle_selected_layer_shadow(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let enabled = self
+            .scene
+            .layer_node(layer_id)
+            .and_then(|n| n.child("shadow"))
+            .and_then(|s| s.get("direction"))
+            .is_some();
+        self.push_undo();
+        if let Some(node) = self.scene.layer_node_mut(layer_id) {
+            let next = if enabled {
+                None
+            } else {
+                Some(
+                    XmlNode::new("shadow")
+                        .with_attr("direction", "outside")
+                        .with_attr("size", "12"),
+                )
+            };
+            *node = node.with_child("shadow", next);
+            self.status = format!(
+                "shadow {} on layer {layer_id}",
+                if enabled { "off" } else { "on" }
+            );
+        }
+    }
+
+    fn add_keyframe_at_playhead(&mut self) {
+        let Some(layer_id) = self.selected_layer else {
+            self.status = "pick a layer first".to_string();
+            return;
+        };
+        let id = format!("kf-{}", self.next_kf_id);
+        self.next_kf_id += 1;
+        let time_ms = self.time_ms;
+        self.keyframes.push(UiKeyframe {
+            id: id.clone(),
+            layer_id,
+            time_ms,
+        });
+        self.selected_keyframe = Some(id);
+        self.status = format!("added keyframe at {time_ms} ms on layer {layer_id}");
+    }
+
+    fn pick_keyframe(&mut self, id: &str) {
+        if let Some(kf) = self.keyframes.iter().find(|k| k.id == id) {
+            self.selected_keyframe = Some(kf.id.clone());
+            self.selected_layer = Some(kf.layer_id);
+            self.time_ms = kf.time_ms;
+            self.playback.set_time(kf.time_ms);
+            self.status = format!("jumped to keyframe {} ({} ms)", kf.id, kf.time_ms);
+        }
     }
 
     fn push_undo(&mut self) {
@@ -333,14 +526,14 @@ impl AppState {
     fn refresh_effects_if_changed(&mut self) {
         if let Some(watcher) = self.effect_watcher.as_mut() {
             if let Ok(true) = watcher.reload_if_changed() {
-                let effects: Vec<slint::SharedString> = watcher
+                self.all_effects = watcher
                     .catalog()
                     .effects
                     .iter()
-                    .map(|e| e.id.clone().into())
+                    .map(|e| e.id.clone())
                     .collect();
-                self.effects_model = ModelRc::new(VecModel::from(effects));
-                self.status = format!("reloaded {} effects", watcher.catalog().effects.len());
+                self.rebuild_effects_model();
+                self.status = format!("reloaded {} effects", self.all_effects.len());
             }
         }
     }
@@ -642,6 +835,9 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
     let mut transform_summary = "Select a layer to inspect".to_string();
     let mut selected_opacity = 1.0f32;
     let mut selected_blend = "normal".to_string();
+    let mut selected_shape = ".rect".to_string();
+    let mut selected_text = String::new();
+    let mut selected_shadow = false;
     let layers: Vec<LayerItem> = active_layers
         .iter()
         .map(|layer| {
@@ -657,12 +853,18 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
                 let sc = layer.scale();
                 let rot = layer.rotation();
                 selected_opacity = layer.opacity().clamp(0.0, 1.0);
-                selected_blend = state
-                    .scene
-                    .layer_node(layer.id())
-                    .and_then(|n| n.get("blending"))
-                    .unwrap_or("normal")
-                    .to_string();
+                if let Some(node) = state.scene.layer_node(layer.id()) {
+                    selected_blend = node.get("blending").unwrap_or("normal").to_string();
+                    selected_shape = node.get("s").unwrap_or(".rect").to_string();
+                    selected_text = node
+                        .child("content")
+                        .map(|c| c.text.clone())
+                        .unwrap_or_default();
+                    selected_shadow = node
+                        .child("shadow")
+                        .and_then(|s| s.get("direction"))
+                        .is_some();
+                }
                 transform_summary = format!(
                     "Pos ({:.0}, {:.0})  Scale {:.2}x  Rot {:.0}°\nTime {}–{} ms",
                     loc[0],
@@ -703,13 +905,28 @@ fn update_layers_and_effects(window: &AppWindow, state: &AppState) {
             .into(),
         })
         .collect();
+    let kf_markers: Vec<KeyframeMarker> = state
+        .keyframes
+        .iter()
+        .map(|kf| KeyframeMarker {
+            id: kf.id.clone().into(),
+            layer_id: kf.layer_id.to_string().into(),
+            time_frac: (kf.time_ms as f32 / total).clamp(0.0, 1.0),
+            selected: state.selected_keyframe.as_deref() == Some(kf.id.as_str()),
+        })
+        .collect();
     window.set_layer_items(ModelRc::new(VecModel::from(layers)));
+    window.set_keyframe_markers(ModelRc::new(VecModel::from(kf_markers)));
     window.set_project_cards(ModelRc::new(VecModel::from(cards)));
     window.set_selected_effect(state.selected_effect.clone().unwrap_or_default().into());
+    window.set_effect_search(state.effect_search.clone().into());
     window.set_selected_layer_label(selected_label.into());
     window.set_transform_summary(transform_summary.into());
     window.set_selected_layer_opacity(selected_opacity);
     window.set_selected_layer_blend(selected_blend.into());
+    window.set_selected_layer_shape(selected_shape.into());
+    window.set_selected_layer_text(selected_text.into());
+    window.set_selected_layer_shadow(selected_shadow);
     window.set_inspector_tab(state.inspector_tab.clone().into());
     window.set_home_tab(state.home_tab.as_str().into());
 }
@@ -1033,6 +1250,86 @@ fn run_gui() -> Result<(), String> {
         let weak = weak.clone();
         window.on_home_tab_selected(move |tab| {
             state.borrow_mut().home_tab = HomeTab::parse(&tab);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_effect_search_changed(move |query| {
+            state.borrow_mut().set_effect_search(&query);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_shape_selected(move |shape| {
+            state.borrow_mut().set_selected_layer_shape(&shape);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_shape_size_delta(move |delta| {
+            state.borrow_mut().adjust_selected_layer_size(delta);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_text_changed(move |text| {
+            state.borrow_mut().set_selected_layer_text(&text);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_text_size_delta(move |delta| {
+            state.borrow_mut().adjust_selected_layer_font_size(delta);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_border_width_delta(move |delta| {
+            state.borrow_mut().adjust_selected_layer_border(delta);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_border_color_selected(move |hex| {
+            state.borrow_mut().set_selected_layer_border_color(&hex);
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_shadow_toggled(move || {
+            state.borrow_mut().toggle_selected_layer_shadow();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_add_keyframe(move || {
+            state.borrow_mut().add_keyframe_at_playhead();
+            refresh(&weak, &state);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        window.on_keyframe_picked(move |id| {
+            state.borrow_mut().pick_keyframe(&id);
             refresh(&weak, &state);
         });
     }

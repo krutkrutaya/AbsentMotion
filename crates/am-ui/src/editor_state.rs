@@ -215,6 +215,19 @@ impl TimelineViewState {
     }
 }
 
+/// Filter effect identifiers by a case-insensitive substring query.
+pub fn filter_effects<'a>(effects: &'a [String], query: &str) -> Vec<&'a str> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return effects.iter().map(String::as_str).collect();
+    }
+    effects
+        .iter()
+        .filter(|id| id.to_ascii_lowercase().contains(&q))
+        .map(String::as_str)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +271,21 @@ mod tests {
 
         let redone = stack.redo(cur).unwrap();
         assert_eq!(redone, 3);
+    }
+
+    #[test]
+    fn filter_effects_matches_case_insensitively() {
+        let effects = vec![
+            "gaussianblur".to_string(),
+            "twirl".to_string(),
+            "radialblur".to_string(),
+        ];
+        assert_eq!(filter_effects(&effects, "").len(), 3);
+        assert_eq!(
+            filter_effects(&effects, "BLUR"),
+            vec!["gaussianblur", "radialblur"]
+        );
+        assert!(filter_effects(&effects, "missing").is_empty());
     }
 
     #[test]

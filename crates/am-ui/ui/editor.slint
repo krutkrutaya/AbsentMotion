@@ -1,6 +1,13 @@
 import { Button, ScrollView, Slider } from "std-widgets.slint";
 import { AmTheme } from "theme.slint";
-import { MoveTransformPanel, ColorFillPanel, BlendingPanel } from "panels.slint";
+import { MoveTransformPanel, ColorFillPanel, BlendingPanel, EditShapePanel, EditTextPanel, BorderShadowPanel, EffectBrowserPanel } from "panels.slint";
+
+export struct KeyframeMarker {
+    id: string,
+    layer-id: string,
+    time-frac: float,
+    selected: bool,
+}
 
 export struct LayerItem {
     id: string,
@@ -177,20 +184,32 @@ export component LayersPanel inherits Rectangle {
 export component PropertiesPanel inherits Rectangle {
     in property <[string]> effect-items;
     in property <string> selected-effect;
+    in property <string> effect-search;
     in property <string> selected-layer-label;
     in property <string> transform-summary;
     in property <float> selected-layer-opacity: 1.0;
     in property <string> selected-layer-blend: "normal";
+    in property <string> selected-layer-shape: ".rect";
+    in property <string> selected-layer-text;
+    in property <bool> selected-layer-shadow: false;
     in property <string> inspector-tab: "transform";
 
     callback inspector-tab-selected(string);
     callback effect-picked(string);
+    callback effect-search-changed(string);
     callback nudge-layer(float, float);
     callback scale-layer(float);
     callback rotate-layer(float);
     callback opacity-changed(float);
     callback color-selected(string);
     callback blend-selected(string);
+    callback shape-selected(string);
+    callback shape-size-delta(float);
+    callback text-changed(string);
+    callback text-size-delta(float);
+    callback border-width-delta(float);
+    callback border-color-selected(string);
+    callback shadow-toggled();
 
     width: 280px;
     background: AmTheme.panel;
@@ -205,11 +224,18 @@ export component PropertiesPanel inherits Rectangle {
         Text { text: "Inspector"; color: AmTheme.on-dark; font-weight: 700; font-size: 13px; }
 
         HorizontalLayout {
-            spacing: 4px;
+            spacing: 3px;
             Button { text: "Xform"; enabled: root.inspector-tab != "transform"; clicked => { root.inspector-tab-selected("transform"); } }
-            Button { text: "Color"; enabled: root.inspector-tab != "color"; clicked => { root.inspector-tab-selected("color"); } }
-            Button { text: "Blend"; enabled: root.inspector-tab != "blend"; clicked => { root.inspector-tab-selected("blend"); } }
+            Button { text: "Shape"; enabled: root.inspector-tab != "shape"; clicked => { root.inspector-tab-selected("shape"); } }
+            Button { text: "Text"; enabled: root.inspector-tab != "text"; clicked => { root.inspector-tab-selected("text"); } }
             Button { text: "FX"; enabled: root.inspector-tab != "effects"; clicked => { root.inspector-tab-selected("effects"); } }
+        }
+
+        HorizontalLayout {
+            spacing: 3px;
+            Button { text: "Color"; enabled: root.inspector-tab != "color"; clicked => { root.inspector-tab-selected("color"); } }
+            Button { text: "Border"; enabled: root.inspector-tab != "border"; clicked => { root.inspector-tab-selected("border"); } }
+            Button { text: "Blend"; enabled: root.inspector-tab != "blend"; clicked => { root.inspector-tab-selected("blend"); } }
         }
 
         if root.inspector-tab == "transform" : MoveTransformPanel {
@@ -223,9 +249,31 @@ export component PropertiesPanel inherits Rectangle {
             opacity-changed(o) => { root.opacity-changed(o); }
         }
 
+        if root.inspector-tab == "shape" : EditShapePanel {
+            vertical-stretch: 1;
+            active-shape: root.selected-layer-shape;
+            shape-selected(s) => { root.shape-selected(s); }
+            shape-size-delta(d) => { root.shape-size-delta(d); }
+        }
+
+        if root.inspector-tab == "text" : EditTextPanel {
+            vertical-stretch: 1;
+            text-content: root.selected-layer-text;
+            text-changed(t) => { root.text-changed(t); }
+            text-size-delta(d) => { root.text-size-delta(d); }
+        }
+
         if root.inspector-tab == "color" : ColorFillPanel {
             vertical-stretch: 1;
             color-selected(hex) => { root.color-selected(hex); }
+        }
+
+        if root.inspector-tab == "border" : BorderShadowPanel {
+            vertical-stretch: 1;
+            shadow-enabled: root.selected-layer-shadow;
+            border-width-delta(d) => { root.border-width-delta(d); }
+            border-color-selected(c) => { root.border-color-selected(c); }
+            shadow-toggled => { root.shadow-toggled(); }
         }
 
         if root.inspector-tab == "blend" : BlendingPanel {
@@ -234,32 +282,20 @@ export component PropertiesPanel inherits Rectangle {
             blend-selected(mode) => { root.blend-selected(mode); }
         }
 
-        if root.inspector-tab == "effects" : ScrollView {
+        if root.inspector-tab == "effects" : EffectBrowserPanel {
             vertical-stretch: 1;
-            VerticalLayout {
-                spacing: 4px;
-                for effect in root.effect-items : Rectangle {
-                    height: 28px;
-                    background: root.selected-effect == effect ? AmTheme.accent-deep : AmTheme.panel-inset;
-                    border-radius: 4px;
-                    border-width: root.selected-effect == effect ? 1px : 0px;
-                    border-color: AmTheme.accent;
-                    Text {
-                        text: effect;
-                        color: AmTheme.on-dark;
-                        x: 8px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    TouchArea { clicked => { root.effect-picked(effect); } }
-                }
-            }
+            effect-items: root.effect-items;
+            selected-effect: root.selected-effect;
+            search-query: root.effect-search;
+            search-changed(q) => { root.effect-search-changed(q); }
+            effect-picked(e) => { root.effect-picked(e); }
         }
     }
 }
 
 export component TimelinePanel inherits Rectangle {
     in property <[LayerItem]> layer-items;
+    in property <[KeyframeMarker]> keyframe-markers;
     in property <bool> playing;
     in property <float> current-frame;
     in property <float> total-frames;
@@ -270,6 +306,8 @@ export component TimelinePanel inherits Rectangle {
     callback step-prev-frame();
     callback step-next-frame();
     callback reset-playhead();
+    callback add-keyframe();
+    callback keyframe-picked(string);
     callback timeline-changed(float);
     callback zoom-changed(float);
     callback layer-picked(string);
@@ -291,6 +329,7 @@ export component TimelinePanel inherits Rectangle {
             Button { text: "<"; clicked => { root.step-prev-frame(); } }
             Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
             Button { text: ">"; clicked => { root.step-next-frame(); } }
+            Button { text: "+◆"; clicked => { root.add-keyframe(); } }
 
             Slider {
                 horizontal-stretch: 1;
@@ -353,6 +392,22 @@ export component TimelinePanel inherits Rectangle {
                                     : (item.kind == "audio" ? AmTheme.audio-bar : AmTheme.layer-bar);
                                 border-width: item.selected ? 1px : 0px;
                                 border-color: AmTheme.on-dark;
+                            }
+                            // Keyframe diamond markers for this layer
+                            for kf in root.keyframe-markers : Rectangle {
+                                visible: kf.layer-id == item.id;
+                                x: track.width * clamp(kf.time-frac, 0.0, 1.0) - 7px;
+                                y: 5px;
+                                width: 14px;
+                                height: 16px;
+                                Text {
+                                    text: "◆";
+                                    color: kf.selected ? AmTheme.accent-lit : AmTheme.gold;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.keyframe-picked(kf.id); } }
                             }
                             // Playhead indicator
                             Rectangle {
