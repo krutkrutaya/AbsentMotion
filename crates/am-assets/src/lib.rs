@@ -1,5 +1,6 @@
 //! `am-assets` — font loading, effect catalog hot-reload, and asset bundle management.
 
+pub mod archive;
 pub mod brushes;
 pub mod compat;
 pub mod effects;
@@ -7,6 +8,7 @@ pub mod font_metrics;
 pub mod fonts;
 pub mod manager;
 
+pub use archive::{sanitize_bundle_path, BundleFile, BundleManifest, MAX_BUNDLE_ENTRIES};
 pub use brushes::{interpolate_dabs, BrushDab, BrushPreset, BrushTip};
 pub use compat::{inspect_scene_compat, CompatReport};
 pub use effects::EffectCatalogWatcher;
