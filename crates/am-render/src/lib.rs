@@ -1,24 +1,34 @@
 use am_core::Scene;
 use std::path::Path;
 
+pub mod blend_composite;
 pub mod blend_lut;
+pub mod blur_stack;
+pub mod chromatic_fx;
 pub mod color_blind;
 pub mod dirty_rects;
 pub mod distortion_fx;
 pub mod dither;
 pub mod export;
+pub mod film_lut_fx;
 pub mod glow_fx;
+pub mod gradient_fill;
 pub mod halftone;
+pub mod kaleidoscope_fx;
+pub mod lens_flare_fx;
 pub mod levels_fx;
 pub mod mesh_skin;
 pub mod morph_filter;
+pub mod noise_fx;
 pub mod particles;
 pub mod pixel_fx;
 pub mod sdf_shapes;
 pub mod shadow_fx;
+pub mod sharpen_fx;
 pub mod skia_renderer;
 pub mod soft_fx;
 pub mod video;
+pub mod vignette_fx;
 pub mod wgpu_renderer;
 
 pub use export::{export_frames, ExportFormat, ExportResult, ExportSettings, FrameSource};
