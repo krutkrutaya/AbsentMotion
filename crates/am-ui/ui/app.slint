@@ -1,9 +1,9 @@
 import { AmTheme } from "theme.slint";
 import { LayerItem, KeyframeMarker, ProjectCard, TopToolbar, LayersPanel, PropertiesPanel, TimelinePanel } from "editor.slint";
 import { HomeScreen } from "home.slint";
-import { ExportDialog } from "export_dialog.slint";
+import { ExportDialog, ExportPresetItem } from "export_dialog.slint";
 
-export { LayerItem, KeyframeMarker, ProjectCard }
+export { LayerItem, KeyframeMarker, ProjectCard, ExportPresetItem }
 
 export component AppWindow inherits Window {
     title: "AbsentMotion (Rust)";
@@ -15,6 +15,10 @@ export component AppWindow inherits Window {
     in property <string> project-title;
     in property <string> status-text;
     in property <bool> playing;
+    in property <bool> snap-enabled: true;
+    in property <string> ruler-format-label: "TC";
+    in property <string> preset-summary;
+    in property <[ExportPresetItem]> export-preset-items;
     in property <float> current-frame;
     in property <float> total-frames;
     in property <string> time-label;
@@ -42,6 +46,9 @@ export component AppWindow inherits Window {
     callback open-project();
     callback save-project();
     callback toggle-play();
+    callback toggle-snap();
+    callback cycle-ruler-format();
+    callback export-preset-selected(string);
     callback timeline-changed(float);
     callback zoom-changed(float);
     callback step-prev-frame();
@@ -121,6 +128,9 @@ export component AppWindow inherits Window {
             project-title: root.project-title;
             time-label: root.time-label;
             status-text: root.status-text;
+            preset-summary: root.preset-summary;
+            preset-items: root.export-preset-items;
+            preset-selected(id) => { root.export-preset-selected(id); }
             export-png => { root.export-png(); }
             export-gif => { root.export-gif(); }
             export-mp4 => { root.export-mp4(); }
@@ -200,11 +210,15 @@ export component AppWindow inherits Window {
                 layer-items: root.layer-items;
                 keyframe-markers: root.keyframe-markers;
                 playing: root.playing;
+                snap-enabled: root.snap-enabled;
+                ruler-format-label: root.ruler-format-label;
                 current-frame: root.current-frame;
                 total-frames: root.total-frames;
                 time-label: root.time-label;
                 timeline-zoom: root.timeline-zoom;
                 toggle-play => { root.toggle-play(); }
+                toggle-snap => { root.toggle-snap(); }
+                cycle-ruler-format => { root.cycle-ruler-format(); }
                 step-prev-frame => { root.step-prev-frame(); }
                 step-next-frame => { root.step-next-frame(); }
                 reset-playhead => { root.reset-playhead(); }

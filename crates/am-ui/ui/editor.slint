@@ -297,12 +297,16 @@ export component TimelinePanel inherits Rectangle {
     in property <[LayerItem]> layer-items;
     in property <[KeyframeMarker]> keyframe-markers;
     in property <bool> playing;
+    in property <bool> snap-enabled: true;
+    in property <string> ruler-format-label: "TC";
     in property <float> current-frame;
     in property <float> total-frames;
     in property <string> time-label;
     in property <float> timeline-zoom: 1.0;
 
     callback toggle-play();
+    callback toggle-snap();
+    callback cycle-ruler-format();
     callback step-prev-frame();
     callback step-next-frame();
     callback reset-playhead();
@@ -330,6 +334,14 @@ export component TimelinePanel inherits Rectangle {
             Button { text: root.playing ? "Pause" : "Play"; clicked => { root.toggle-play(); } }
             Button { text: ">"; clicked => { root.step-next-frame(); } }
             Button { text: "+◆"; clicked => { root.add-keyframe(); } }
+            Button {
+                text: root.snap-enabled ? "Snap: ON" : "Snap: OFF";
+                clicked => { root.toggle-snap(); }
+            }
+            Button {
+                text: root.ruler-format-label;
+                clicked => { root.cycle-ruler-format(); }
+            }
 
             Slider {
                 horizontal-stretch: 1;
