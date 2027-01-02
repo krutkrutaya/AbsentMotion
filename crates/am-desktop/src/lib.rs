@@ -7,6 +7,7 @@ pub mod file_assoc;
 pub mod installer;
 pub mod menus;
 pub mod packaging_gen;
+pub mod recent_files;
 pub mod settings_store;
 pub mod shortcuts;
 pub mod tray;
