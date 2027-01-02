@@ -13,8 +13,10 @@
 
 pub mod asset_pipeline;
 pub mod audio;
+pub mod audio_fx;
 pub mod cache;
 pub mod export;
+pub mod export_plan;
 pub mod export_preset;
 pub mod frame_server;
 pub mod loop_runner;
@@ -22,11 +24,14 @@ pub mod media_proxy;
 pub mod playback;
 pub mod render_graph;
 pub mod timeline;
+pub mod track_actions;
 pub mod waveform;
 
 pub use asset_pipeline::{AssetChanges, AssetEntry, AssetKind, AssetPipeline};
+pub use audio_fx::{apply_effect, db_to_linear, AudioEffect, AudioFxRack};
 pub use cache::{PreviewCache, PreviewKey};
 pub use export::{ExportJob, ExportJobStatus as ExportStatus, ExportQueue};
+pub use export_plan::ExportPlan;
 pub use export_preset::{ExportCodec, ExportPreset, ExportQuality};
 pub use frame_server::{FrameRequest, FrameResponse, FrameServer};
 pub use loop_runner::{RenderLoop, RenderLoopStats};
@@ -34,6 +39,7 @@ pub use media_proxy::{ProxyEntry, ProxyIndex, ProxyTier};
 pub use playback::{Playback, PlaybackState};
 pub use render_graph::{PassId, PassKind, RenderGraph, RenderGraphError, RenderPass};
 pub use timeline::{Easing, Keyframe, KeyframeTrack, Timeline};
+pub use track_actions::{close_gaps, ripple_delete, snap_clips_to_grid, TrackClip};
 pub use waveform::{compute_waveform, detect_onsets, WaveformBucket};
 
 /// Default preview cache budget in bytes (64 MiB).
