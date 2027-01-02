@@ -4,6 +4,7 @@ pub mod beam_tools;
 pub mod community;
 pub mod downloader;
 pub mod generators;
+pub mod manifest_sign;
 pub mod sandbox;
 pub mod wasm_runtime;
 
