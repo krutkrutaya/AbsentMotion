@@ -3,9 +3,11 @@
 pub mod crash_report;
 pub mod diagnostics;
 pub mod dialogs;
+pub mod file_assoc;
 pub mod installer;
 pub mod menus;
 pub mod packaging_gen;
+pub mod settings_store;
 pub mod shortcuts;
 pub mod tray;
 pub mod updater;
