@@ -17,52 +17,98 @@ LANGUAGES = {
     ".xml": ("XML", "xml"),
     ".json": ("JSON", "none"),
     ".sh": ("Shell", "hash"),
+    ".h": ("C Header", "slash"),
 }
+
+
+def classify_slash_line(line: str, block_depth: int) -> tuple[bool, bool, int]:
+    """Return (has_code, has_comment, next_block_depth), ignoring tokens inside strings."""
+    i = 0
+    n = len(line)
+    in_str = False
+    has_code = False
+    has_comment = block_depth > 0
+    while i < n:
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            has_comment = True
+            if ch == "/" and nxt == "*":
+                block_depth += 1
+                i += 2
+            elif ch == "*" and nxt == "/":
+                block_depth -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+        if in_str:
+            has_code = True
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            has_comment = True
+            break
+        if ch == "/" and nxt == "*":
+            has_comment = True
+            block_depth += 1
+            i += 2
+            continue
+        if ch == '"':
+            has_code = True
+            in_str = True
+            i += 1
+            continue
+        if not ch.isspace():
+            has_code = True
+        i += 1
+    return has_code, has_comment, block_depth
 
 
 def classify(lines, comment_style):
     total = len(lines)
     blank = 0
     comment = 0
+    code = 0
     block_depth = 0
+    in_xml_comment = False
+
     for line in lines:
         stripped = line.strip()
         if not stripped:
             blank += 1
             continue
         if comment_style == "slash":
-            if block_depth > 0:
+            has_code, has_comment, block_depth = classify_slash_line(stripped, block_depth)
+            if has_code:
+                code += 1
+            elif has_comment:
                 comment += 1
-                block_depth += stripped.count("/*")
-                block_depth -= stripped.count("*/")
-                if block_depth < 0:
-                    block_depth = 0
-                continue
-            if stripped.startswith("//"):
-                comment += 1
-                continue
-            if "/*" in stripped:
-                before = stripped.split("/*", 1)[0].strip()
-                if not before:
-                    comment += 1
-                    block_depth += stripped.count("/*")
-                    block_depth -= stripped.count("*/")
-                    if block_depth < 0:
-                        block_depth = 0
-                    continue
-                block_depth += stripped.count("/*")
-                block_depth -= stripped.count("*/")
-                if block_depth < 0:
-                    block_depth = 0
+            else:
+                blank += 1
         elif comment_style == "hash":
             if stripped.startswith("#"):
                 comment += 1
-                continue
+            else:
+                code += 1
         elif comment_style == "xml":
-            if stripped.startswith("<!--"):
+            if in_xml_comment:
                 comment += 1
-                continue
-    code = total - blank - comment
+                if "-->" in stripped:
+                    in_xml_comment = False
+            elif stripped.startswith("<!--"):
+                comment += 1
+                if "-->" not in stripped:
+                    in_xml_comment = True
+            else:
+                code += 1
+        else:
+            code += 1
     return total, code, comment, blank
 
 
