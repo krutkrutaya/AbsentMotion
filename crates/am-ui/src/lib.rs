@@ -5,13 +5,16 @@ pub mod drawing;
 pub mod editor_state;
 pub mod effect_browser;
 pub mod export_state;
+pub mod gesture_state;
 pub mod home_state;
 pub mod i18n;
 pub mod keyframe_editor;
 pub mod layer_tools;
 pub mod preview_viewport;
+pub mod property_inspector;
 pub mod theme;
 pub mod theme_io;
+pub mod timeline_ruler;
 pub mod tutorial;
 
 pub use drawing::{BrushStyle, DrawTool, DrawingSession, Stroke, StrokeBounds, StrokePoint};
