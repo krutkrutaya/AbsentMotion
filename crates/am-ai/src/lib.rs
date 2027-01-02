@@ -2,12 +2,13 @@
 
 pub mod captions;
 pub mod models;
+pub mod pipeline_runner;
 pub mod pipelines;
 pub mod runtime;
 
 pub use captions::{parse_srt, parse_timestamp, to_srt, to_vtt, CaptionCue};
-
 pub use models::{is_valid_sha256_hex, ModelRegistry, ModelSpec};
+pub use pipeline_runner::{plan_tiles, tile_weight, AiJobStatus, CancelToken, ImageTile};
 pub use pipelines::{select_provider, AiPipeline, ExecutionProvider};
 pub use runtime::{probe_runtime, AiRuntimeStatus};
 
