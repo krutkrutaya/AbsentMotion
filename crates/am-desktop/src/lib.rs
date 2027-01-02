@@ -1,6 +1,7 @@
 //! `am-desktop` — native desktop integration (dialogs, menus, shortcuts, tray, updater, packaging).
 
 pub mod crash_report;
+pub mod diagnostics;
 pub mod dialogs;
 pub mod installer;
 pub mod menus;
