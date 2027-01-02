@@ -1,13 +1,18 @@
 //! `am-ui` — Slint desktop editor UI, theme tokens, drawing, keyframe editor, and browser state.
 
+pub mod command_palette;
 pub mod drawing;
 pub mod editor_state;
 pub mod effect_browser;
 pub mod export_state;
 pub mod home_state;
+pub mod i18n;
 pub mod keyframe_editor;
 pub mod layer_tools;
+pub mod preview_viewport;
 pub mod theme;
+pub mod theme_io;
+pub mod tutorial;
 
 pub use drawing::{BrushStyle, DrawTool, DrawingSession, Stroke, StrokeBounds, StrokePoint};
 pub use editor_state::{
