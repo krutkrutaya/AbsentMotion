@@ -1,10 +1,12 @@
 use am_core::Scene;
 use std::path::Path;
 
+pub mod blend_lut;
 pub mod dirty_rects;
 pub mod export;
 pub mod mesh_skin;
 pub mod particles;
+pub mod shadow_fx;
 pub mod skia_renderer;
 pub mod soft_fx;
 pub mod video;
