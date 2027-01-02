@@ -2,6 +2,7 @@
 
 pub mod caption_align;
 pub mod captions;
+pub mod depth_ops;
 pub mod models;
 pub mod pipeline_runner;
 pub mod pipelines;
