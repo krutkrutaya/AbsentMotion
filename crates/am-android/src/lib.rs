@@ -4,6 +4,7 @@
 //! opaque handle registry, backend selection, lazy `HybridRenderer`, and
 //! `extern "system"` entrypoints compatible with the Android shell.
 
+pub mod codec_profile;
 pub mod jni;
 pub mod lifecycle;
 
