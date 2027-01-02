@@ -7,6 +7,7 @@ pub mod effects;
 pub mod font_metrics;
 pub mod fonts;
 pub mod manager;
+pub mod preset_packs;
 pub mod shader_registry;
 pub mod texture_pack;
 
