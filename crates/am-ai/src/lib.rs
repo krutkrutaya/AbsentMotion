@@ -1,8 +1,11 @@
 //! `am-ai` — AI pipeline descriptors, model registry, and runtime probe (feature `compat`).
 
+pub mod captions;
 pub mod models;
 pub mod pipelines;
 pub mod runtime;
+
+pub use captions::{parse_srt, parse_timestamp, to_srt, to_vtt, CaptionCue};
 
 pub use models::{is_valid_sha256_hex, ModelRegistry, ModelSpec};
 pub use pipelines::{select_provider, AiPipeline, ExecutionProvider};

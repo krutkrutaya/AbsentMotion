@@ -57,3 +57,49 @@ jobs:
         run: |
           .\target\release\am-app.exe --headless --scene testdata\scenes\easing.xml --time 500 --width 320 --height 180 --out build\ci-smoke.png
           if (-not (Test-Path build\ci-smoke.png)) { exit 1 }
+
+  android-build:
+    name: Android (${{ matrix.flavor }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [foss, compat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27b
+          add-to-path: true
+      - uses: Swatinem/rust-cache@v2
+      - name: Build am-android (${{ matrix.flavor }})
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang
+        run: |
+          if [ "${{ matrix.flavor }}" = "compat" ]; then
+            cargo build --release --locked --target aarch64-linux-android -p am-android --features compat
+          else
+            cargo build --release --locked --target aarch64-linux-android -p am-android
+          fi
+          ls -lh target/aarch64-linux-android/release/libam_android.so
+
+  ios-build:
+    name: iOS (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build am-ios (staticlib)
+        run: |
+          cargo build --release --locked --target aarch64-apple-ios -p am-ios
+          ls -lh target/aarch64-apple-ios/release/libam_ios.a
