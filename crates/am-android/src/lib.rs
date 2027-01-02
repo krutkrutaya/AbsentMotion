@@ -5,6 +5,7 @@
 //! `extern "system"` entrypoints compatible with the Android shell.
 
 pub mod jni;
+pub mod lifecycle;
 
 pub use jni::bridge::{read_c_str, AndroidError, Backend, HandleRegistry};
 pub use jni::engine::{
