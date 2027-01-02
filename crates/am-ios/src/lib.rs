@@ -1,5 +1,6 @@
 //! `am-ios` — iOS staticlib/C-ABI bridge and Metal configuration for the Swift host shell.
 
+pub mod codec_profile;
 pub mod engine;
 pub mod ffi;
 pub mod lifecycle;
