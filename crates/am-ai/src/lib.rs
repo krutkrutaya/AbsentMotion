@@ -8,6 +8,7 @@ pub mod models;
 pub mod pipeline_runner;
 pub mod pipelines;
 pub mod runtime;
+pub mod scene_cut;
 pub mod tensor_ops;
 
 pub use captions::{parse_srt, parse_timestamp, to_srt, to_vtt, CaptionCue};
