@@ -7,6 +7,7 @@ pub mod generators;
 pub mod lut_parser;
 pub mod manifest_sign;
 pub mod palette_io;
+pub mod plugin_manifest;
 pub mod sandbox;
 pub mod wasm_runtime;
 
