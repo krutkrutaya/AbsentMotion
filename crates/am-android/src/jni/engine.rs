@@ -5,11 +5,22 @@ use am_core::Scene;
 use am_render::{ExportFormat, FrameBuffer, HybridRenderer};
 use std::path::Path;
 
-/// Default maximum picture dimension advertised to the Android shell.
+/// Default maximum picture dimension advertised to the Android shell (`foss` full profile).
 pub const DEFAULT_MAX_PICTURE_SIZE: i32 = 4096;
 
-/// Default per-layer video trail memory budget (MiB).
+/// Reduced maximum picture dimension used on `compat` (Android 8.0+ / API 26+).
+pub const COMPAT_MAX_PICTURE_SIZE: i32 = 2048;
+
+/// Default per-layer video trail memory budget (MiB) for `foss`.
 pub const DEFAULT_TRAIL_BUDGET_MB: i32 = 64;
+
+/// Reduced per-layer video trail memory budget (MiB) for `compat`.
+pub const COMPAT_TRAIL_BUDGET_MB: i32 = 32;
+
+/// Returns `true` when compiled with the reduced Android 8.0+ `compat` feature set.
+pub const fn is_compat_profile() -> bool {
+    cfg!(feature = "compat")
+}
 
 /// Configuration used when creating an [`AndroidEngine`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +88,11 @@ impl AndroidEngine {
             scene: None,
             camera_view: false,
             accurate_blur: false,
-            trail_budget_mb: DEFAULT_TRAIL_BUDGET_MB,
+            trail_budget_mb: if is_compat_profile() {
+                COMPAT_TRAIL_BUDGET_MB
+            } else {
+                DEFAULT_TRAIL_BUDGET_MB
+            },
             failed: false,
             last_error: None,
         }
@@ -101,10 +116,12 @@ impl AndroidEngine {
     /// Return the JSON metadata string expected by `NativeEngine.info`.
     pub fn info_json(&self) -> String {
         format!(
-            r#"{{"backend":"{}","displayTiming":false,"version":"{}","maxPictureSize":{},"trailBudgetMb":{},"hasScene":{}}}"#,
+            r#"{{"backend":"{}","displayTiming":false,"version":"{}","compat":{},"minSdk":{},"maxPictureSize":{},"trailBudgetMb":{},"hasScene":{}}}"#,
             self.config.backend.as_str(),
             env!("CARGO_PKG_VERSION"),
-            DEFAULT_MAX_PICTURE_SIZE,
+            is_compat_profile(),
+            if is_compat_profile() { 26 } else { 33 },
+            self.max_picture_size(),
             self.trail_budget_mb,
             self.scene.is_some(),
         )
@@ -112,7 +129,11 @@ impl AndroidEngine {
 
     /// Maximum supported texture/picture edge in pixels.
     pub fn max_picture_size(&self) -> i32 {
-        DEFAULT_MAX_PICTURE_SIZE
+        if is_compat_profile() {
+            COMPAT_MAX_PICTURE_SIZE
+        } else {
+            DEFAULT_MAX_PICTURE_SIZE
+        }
     }
 
     /// Parse and install a scene from XML.

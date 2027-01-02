@@ -59,13 +59,13 @@ pub struct IosBuildConfig {
 }
 
 impl IosBuildConfig {
-    /// Default configuration targeting iOS 16.0 on `arm64`.
+    /// Default configuration targeting iOS 17.0 on `arm64`.
     pub fn new(version: impl Into<String>, flavor: IosFlavor) -> Self {
         Self {
             version: version.into(),
             flavor,
             target: IosTarget::DeviceArm64,
-            deployment_target: "16.0".to_string(),
+            deployment_target: "17.0".to_string(),
             release: true,
         }
     }
@@ -141,6 +141,7 @@ mod tests {
     fn ios_artifact_and_args() {
         let foss = IosBuildConfig::new("6.1.1-rust", IosFlavor::Foss);
         assert!(foss.validate().is_ok());
+        assert_eq!(foss.deployment_target, "17.0");
         assert_eq!(foss.artifact_filename(), "AbsentMotion-foss-6.1.1-rust.ipa");
         assert!(foss.staticlib_path().ends_with("libam_ios.a"));
 

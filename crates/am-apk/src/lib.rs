@@ -3,13 +3,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Android distribution flavor.
+/// Android distribution flavor matching original `android/build.gradle.kts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AndroidFlavor {
-    /// F-Droid build (`.apk`, no proprietary AI/billing).
+    /// Full-featured build for modern devices (Android 13 / API 33+, `.apk`).
     Foss,
-    /// Play Store build (`.aab`, includes `compat` features).
+    /// Reduced compatibility build for older devices (Android 8.0 / API 26+, `.aab`).
     Compat,
 }
 
@@ -28,6 +28,19 @@ impl AndroidFlavor {
             Self::Foss => "apk",
             Self::Compat => "aab",
         }
+    }
+
+    /// Default minimum Android API level for this flavor.
+    pub fn default_min_sdk(self) -> u32 {
+        match self {
+            Self::Foss => 33,
+            Self::Compat => 26,
+        }
+    }
+
+    /// Whether this flavor uses the reduced compatibility feature set.
+    pub fn is_reduced_feature_set(self) -> bool {
+        matches!(self, Self::Compat)
     }
 }
 
@@ -72,14 +85,16 @@ pub struct ApkBuildConfig {
 }
 
 impl ApkBuildConfig {
-    /// Default configuration targeting API 34 and NDK r27b.
+    /// Default configuration matching original AbsentMotion:
+    /// - `foss`: full feature set, API 33+ (Android 13+)
+    /// - `compat`: reduced feature set, API 26+ (Android 8.0+)
     pub fn new(version: impl Into<String>, flavor: AndroidFlavor) -> Self {
         Self {
             version: version.into(),
             flavor,
             abis: vec![AndroidAbi::Arm64V8a],
-            min_sdk: 26,
-            target_sdk: 34,
+            min_sdk: flavor.default_min_sdk(),
+            target_sdk: 37,
             ndk_version: "27.1.12297006".to_string(),
             release: true,
         }
@@ -160,10 +175,14 @@ mod tests {
     fn android_artifact_and_args() {
         let foss = ApkBuildConfig::new("6.1.1-rust", AndroidFlavor::Foss);
         assert!(foss.validate().is_ok());
+        assert_eq!(foss.min_sdk, 33);
+        assert!(!foss.flavor.is_reduced_feature_set());
         assert_eq!(foss.artifact_filename(), "app-foss-6.1.1-rust.apk");
         assert_eq!(foss.gradle_task(), "assembleFossRelease");
 
         let compat = ApkBuildConfig::new("6.1.1-rust", AndroidFlavor::Compat);
+        assert_eq!(compat.min_sdk, 26);
+        assert!(compat.flavor.is_reduced_feature_set());
         assert_eq!(compat.artifact_filename(), "app-compat-6.1.1-rust.aab");
         assert!(compat
             .cargo_build_args(AndroidAbi::Arm64V8a)
